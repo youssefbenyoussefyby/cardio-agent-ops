@@ -1,0 +1,103 @@
+version: "3.8"
+
+networks:
+  docker-network:
+    driver: bridge
+
+volumes:
+  qdrant_data:
+  mlflow_data:
+  ollama_models:
+
+services:
+  # Service 1: Local Quantized Medical LLM Server
+  llm-server:
+    image: ollama/ollama:latest
+    container_name: cardio-llm-server
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    networks:
+      - docker-network
+
+  # Service 2: ESC Guidelines Vector Database
+  vector-db:
+    image: qdrant/qdrant:v1.8.4
+    container_name: cardio-vector-db
+    restart: unless-stopped
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - docker-network
+
+  # Service 3: Audio Preprocessing & ONNX Inference Engine
+  audio-engine:
+    build:
+      context: ./services/audio-engine
+      dockerfile: Dockerfile
+    container_name: cardio-audio-engine
+    restart: unless-stopped
+    expose:
+      - "8001"
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow-server:5000
+    depends_on:
+      - mlflow-server
+    networks:
+      - docker-network
+
+  # Service 4: Multi-Agent Clinical Orchestrator (LangGraph)
+  agent-orchestrator:
+    build:
+      context: ./services/agent-orchestrator
+      dockerfile: Dockerfile
+    container_name: cardio-agent-orchestrator
+    restart: unless-stopped
+    expose:
+      - "8002"
+    environment:
+      - LLM_HOST=http://llm-server:11434
+      - QDRANT_HOST=http://vector-db:6333
+      - AUDIO_ENGINE_HOST=http://audio-engine:8001
+    depends_on:
+      - llm-server
+      - vector-db
+      - audio-engine
+    networks:
+      - docker-network
+
+  # Service 5: Central API Gateway (FastAPI)
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+      dockerfile: Dockerfile
+    container_name: cardio-api-gateway
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - AUDIO_ENGINE_URL=http://audio-engine:8001
+      - ORCHESTRATOR_URL=http://agent-orchestrator:8002
+    depends_on:
+      - audio-engine
+      - agent-orchestrator
+    networks:
+      - docker-network
+
+  # Service 6: Central MLflow Tracking & Model Registry
+  mlflow-server:
+    image: ghcr.io/mlflow/mlflow:v2.11.3
+    container_name: cardio-mlflow-server
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    command: mlflow server --backend-store-uri sqlite:///mlflow.db --default-artifact-root /mlflow/artifacts --host 0.0.0.0 --port 5000
+    volumes:
+      - mlflow_data:/mlflow
+    networks:
+      - docker-network

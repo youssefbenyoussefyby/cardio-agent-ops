@@ -30,7 +30,7 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 | 2 | `vector-db` | Qdrant / ChromaDB | `6333` / `6333` | ⚪ Not Started | Store embeddings of ESC guidelines, cosine similarity search |
 | 3 | `audio-engine` | Python + ONNX + Librosa | `8001` / Internal | ⚪ Not Started | Preprocessing (2000Hz, MFCC), 5-algo benchmark, ONNX runtime inference |
 | 4 | `agent-orchestrator` | Python + LangGraph | `8002` / Internal | ⚪ Not Started | 3-agent graph (Analyst → Cardiologist RAG → Auditor) + Pydantic guardrails |
-| 5 | `api-gateway` | FastAPI / Uvicorn | `8000` / `8000` | ⚪ Not Started | Single public entry point (`/analyze_pcg`), file ingestion and routing |
+| 5 | `api-gateway` | FastAPI / Uvicorn | `8000` / `8000` | 🟡 In Progress | Single public entry point (`/analyze_pcg`), file ingestion and routing |
 | 6 | `mlflow-server` | Official MLflow Image | `5000` / `5000` | ⚪ Not Started | Central experiment tracking, model registry, inference traceability |
 
 *Status Legend:* ⚪ *Not Started* | 🟡 *In Progress* | 🟢 *Completed* | 🔴 *Blocked*
@@ -81,30 +81,37 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 - [ ] Deliverable: `services/agent-orchestrator/` with compiled LangGraph workflow
 
 ### Milestone 6: API Gateway & Integration
-- [ ] FastAPI entry point exposing `POST /analyze_pcg` accepting `.wav` files
-- [ ] Request dispatching to `audio-engine` and `agent-orchestrator`
-- [ ] Standardized clinical JSON response
-- [ ] Health check and telemetry endpoints
-- [ ] Deliverable: `services/api-gateway/`
+- [x] Initial FastAPI application skeleton with `.wav` validation and file reading
+- [x] Multi-stage Dockerfile (non-root `appuser`) and dependency configuration
+- [x] Aligned endpoint: Added `POST /analyze_pcg` accepting `.wav` files with Pydantic response models
+- [x] Hardened validation: RIFF/WAVE header validation, 0-byte check, max size limit (50MB)
+- [x] Added health check `GET /health` with `HealthResponse` schema
+- [x] Maintained backward compatibility with `/api/gateway/audio`
+- [x] Structured into modular microservice directory `services/api-gateway/`
+- [ ] Connect request dispatching to `audio-engine` and `agent-orchestrator`
 
 ### Milestone 7: Continuous Testing (Pytest Suite)
-- [ ] `test_audio.py`: unit tests for resampling, feature extraction, ONNX inference
-- [ ] `test_api.py`: integration tests for `/analyze_pcg` and edge cases (corrupted audio)
-- [ ] `test_agents.py`: schema conformance tests and hallucination/guardrail tests
-- [ ] Code coverage configuration (`pytest-cov`, minimum coverage target)
+- [x] `test_audio.py`: unit tests for normalization, padding, truncation, and feature extraction (5/5 passed)
+- [x] `test_api.py`: integration tests for `/analyze_pcg`, `/health`, invalid extensions, empty files, and corrupted headers (7/7 passed)
+- [x] `pytest.ini` configured
+- [x] Total 12/12 tests passing with 95% statement coverage on API Gateway
+- [ ] `test_agents.py`: schema conformance tests and hallucination/guardrail tests (Milestone 5)
 
 ### Milestone 8: Dockerization & Orchestration
-- [ ] Dedicated multi-stage Dockerfiles for all 6 microservices
-- [ ] Unified `docker-compose.yml` with `docker-network`
-- [ ] Persistent volume configurations (Qdrant storage, MLflow artifacts, Ollama models)
-- [ ] Verification: single command launch `docker compose up --build`
+- [x] Multi-stage Dockerfile for `services/api-gateway/` with healthcheck
+- [x] Dockerfile for `services/audio-engine/`
+- [x] Dockerfile for `services/agent-orchestrator/`
+- [x] Multi-service `docker-compose.yml` defining all 6 microservices on `docker-network`
+- [x] Ollama `Modelfile` in `docker/ollama/`
+- [ ] Verification on live Docker runtime with `docker compose up --build`
 
 ### Milestone 9: CI/CD Pipeline (GitHub Actions)
-- [ ] GitHub Actions workflow `.github/workflows/mlops-ci-cd.yml`
-- [ ] Automated linting, pytest suite execution, and coverage artifact generation
-- [ ] Container build verification on push/PR
+- [x] Created `.github/workflows/mlops-ci-cd.yml`
+- [x] Job 1: Setup Python 3.11, install dependencies, run Pytest with coverage reporting and XML artifact generation
+- [x] Job 2: Build & validate API Gateway Docker container image via Buildx
 
 ### Milestone 10: Technical Report & Documentation
+- [x] Notebook deliverable scaffold: `notebooks/01_eda_data_wrangling.ipynb`
 - [ ] Benchmark comparison table of the 5 algorithms
 - [ ] MLflow experiment screenshots and metric plots
 - [ ] RAG retrieval evaluation & multi-agent interaction logs
@@ -117,12 +124,18 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 
 | Date | Milestone / Component | Action / Changes Made | Next Planned Step |
 |---|---|---|---|
-| **2026-09-17** | **Project Setup** | Analyzed [Context.MD](file:///c:/Users/youss/Desktop/9alb/Context.MD); defined project structure, 6 microservices, and initialized `PROJECT_MEMORY.md`. | Scaffold repository directories and prepare Milestone 1 (Data Engineering). |
+| **2026-09-17** | **Project Setup** | Analyzed [Context.MD](file:///c:/Users/youss/Desktop/9alb/Context.MD); defined project structure, 6 microservices, and initialized `PROJECT_MEMORY.md`. | Scaffold repository directories and prepare Milestone 1 / Services. |
+| **2026-09-17** | **API Gateway (Service 5)** | Implemented initial FastAPI gateway prototype (`main.py`), multi-stage Dockerfile (`Dockerfile`), `.dockerignore`, and dependencies (`requirements.txt`). | Align endpoint to `/analyze_pcg`, organize into `services/` layout. |
+| **2026-09-17** | **Audit, Restructure & CI/CD** | Audited project against Context.MD. Fixed: added `/analyze_pcg` endpoint, RIFF/WAVE header validation, Pydantic schemas, and `/health`. Structured full 6-microservice folders (`services/api-gateway`, `audio-engine`, `agent-orchestrator`, `rag-engine`, `llm-finetuning`), created `docker-compose.yml`, Pytest suite (12 tests passing, 95% coverage), and GitHub Actions CI/CD pipeline (`.github/workflows/mlops-ci-cd.yml`). | Implement data download/wrangling in `01_eda_data_wrangling.ipynb` and start 5-algorithm benchmark in `audio-engine`. |
 
 ---
 
 ## 5. Current Focus & Immediate Next Steps
 
-1. **Scaffold Directory Structure:** Create the folder layout (`services/`, `data/`, `notebooks/`, `docker/`, `tests/`).
-2. **Setup Data Ingestion:** Establish directory links and download scripts for PASCAL and PhysioNet datasets.
-3. **Draft Milestone 1 Notebook:** Initialize `01_eda_data_wrangling.ipynb` for audio resampling (2000Hz) and normalization.
+1. **Milestone 1 (Data Wrangling):**
+   - Populate `notebooks/01_eda_data_wrangling.ipynb` with real PASCAL and PhysioNet dataset ingestion scripts.
+   - Run 2000Hz resampling and label balancing.
+2. **Milestone 2 (Audio Engine Benchmark):**
+   - Implement the 5 algorithms (Decision Tree, SVM, Custom CNN, ResNet transfer learning, Transformer-CNN hybrid).
+   - Log runs to `mlflow-server` maximizing **Recall** on the pathological class and export to `cardio_model.onnx`.
+

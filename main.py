@@ -1,34 +1,12 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException, status
-import logging
+import sys
+from pathlib import Path
 
-# Configure console logging
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("api-gateway")
+# Add services/api-gateway to sys.path so it can be run seamlessly from root
+current_dir = Path(__file__).resolve().parent
+gateway_dir = current_dir / "services" / "api-gateway"
+if str(gateway_dir) not in sys.path:
+    sys.path.insert(0, str(gateway_dir))
 
-app = FastAPI(title="API Gateway")
+from app.main import app  # noqa: E402
 
-@app.post("/api/gateway/audio", status_code=status.HTTP_200_OK)
-async def upload_wav_file(file: UploadFile = File(...)):
-    filename = file.filename or ""
-
-    # Validate that the uploaded file ends with .wav
-    if not filename.lower().endswith('.wav'):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only .wav audio files are allowed!"
-        )
-
-    # Read file content into memory to determine size
-    contents = await file.read()
-    file_size = len(contents)
-
-    # Print the name of the entered .wav file to stdout/logs
-    logger.info(f"[API-GATEWAY] Entered .WAV File Received: -> {filename} <-")
-    logger.info(f"[API-GATEWAY] File Size: {file_size} bytes")
-
-    return {
-        "gateway": "api-gateway",
-        "status": "Success",
-        "receivedWavFile": filename,
-        "sizeBytes": file_size
-    }
+__all__ = ["app"]
