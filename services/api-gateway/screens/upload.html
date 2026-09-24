@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f4">
+  <title>PCG recording upload | CardioAgent-Ops</title>
+  <link rel="stylesheet" href="/static/upload.css">
+  <script src="/static/upload.js" defer></script>
+</head>
+<body>
+  <main class="page-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="CardioAgent home"><span class="brand-mark" aria-hidden="true">♥</span> CardioAgent<span class="brand-light">Ops</span></a>
+      <span class="service-status"><span class="status-dot"></span> Gateway ready</span>
+    </header>
+
+    <section class="intro" aria-labelledby="page-title">
+      <p class="eyebrow">CARDIO-ACOUSTIC WORKSPACE</p>
+      <h1 id="page-title">Upload a heart sound recording</h1>
+      <p class="intro-copy">Add a WAV recording to begin PCG analysis. Your recording will be validated and saved for the processing pipeline.</p>
+    </section>
+
+    <section class="upload-card" aria-label="WAV file upload">
+      <form id="upload-form">
+        <label class="drop-zone" id="drop-zone" for="audio-file">
+          <span class="upload-icon" aria-hidden="true">
+            <svg viewBox="0 0 48 48" fill="none"><path d="M24 31V9m0 0-8 8m8-8 8 8M10 29v9a3 3 0 0 0 3 3h22a3 3 0 0 0 3-3v-9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="drop-title">Drop your WAV file here</span>
+          <span class="drop-subtitle">or <span class="browse-link">browse files</span> on your device</span>
+          <input id="audio-file" name="file" type="file" accept=".wav,audio/wav,audio/x-wav" required>
+          <span class="file-limit">WAV format · Maximum file size 50 MB</span>
+        </label>
+
+        <div class="selected-file" id="selected-file" hidden>
+          <span class="file-badge" aria-hidden="true">WAV</span>
+          <span class="file-meta"><strong id="file-name"></strong><small id="file-size"></small></span>
+          <button class="remove-file" id="remove-file" type="button" aria-label="Remove selected file">×</button>
+        </div>
+
+        <button class="submit-button" id="submit-button" type="submit" disabled><span>Upload recording</span><span aria-hidden="true">→</span></button>
+      </form>
+      <div class="notice" role="note"><span aria-hidden="true">ⓘ</span><span>Only WAV recordings are accepted. Files are stored for processing by the analysis pipeline.</span></div>
+      <div id="result" class="result" role="status" aria-live="polite" hidden></div>
+    </section>
+    <footer>Secure upload <span aria-hidden="true">·</span> CardioAgent-Ops API Gateway</footer>
+  </main>
+</body>
+</html>

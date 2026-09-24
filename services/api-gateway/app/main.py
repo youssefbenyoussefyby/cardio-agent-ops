@@ -1,5 +1,11 @@
 import logging
+import os
+import re
+import uuid
+from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException, status
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 try:
     from app.schemas import (
         HealthResponse,
@@ -26,8 +32,37 @@ app = FastAPI(
     version="1.0.0"
 )
 
+APP_DIR = Path(__file__).resolve().parent
+SCREENS_DIR = APP_DIR.parent / "screens"
+STATIC_DIR = APP_DIR.parent / "static"
+UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "/data/uploads"))
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
 # Maximum allowed file size (50MB)
 MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
+
+
+@app.get("/", include_in_schema=False)
+async def upload_screen():
+    """Serve the browser-based WAV upload screen."""
+    return FileResponse(SCREENS_DIR / "upload.html")
+
+
+def save_wav_upload(filename: str, contents: bytes) -> str:
+    """Persist an accepted upload using a generated name to avoid path traversal/collisions."""
+    safe_filename = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(filename).name).strip("._")
+    safe_filename = safe_filename or "recording.wav"
+    stored_name = f"{uuid.uuid4().hex}_{safe_filename}"
+    try:
+        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        (UPLOAD_DIR / stored_name).write_bytes(contents)
+    except OSError as exc:
+        logger.exception("Unable to persist uploaded WAV file")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="The WAV file was validated but could not be saved.",
+        ) from exc
+    return stored_name
 
 
 def validate_wav_payload(filename: str, contents: bytes) -> None:
@@ -83,6 +118,7 @@ async def analyze_pcg(file: UploadFile = File(...)):
 
     validate_wav_payload(filename, contents)
     file_size = len(contents)
+    stored_filename = save_wav_upload(filename, contents)
 
     logger.info(f"[API-GATEWAY] Validated PCG .WAV file: '{filename}' ({file_size} bytes)")
 
@@ -93,10 +129,12 @@ async def analyze_pcg(file: UploadFile = File(...)):
         file_size_bytes=file_size,
         audio_format="WAV",
         sampling_rate_target_hz=2000,
-        message="PCG signal validated successfully and queued for audio-engine processing.",
+        message="PCG signal validated and saved successfully. It is ready for audio-engine processing.",
         details={
             "pipeline": ["audio-engine", "agent-orchestrator", "vector-db", "llm-server"],
-            "target_downstream_service": "audio-engine:8001"
+            "target_downstream_service": "audio-engine:8001",
+            "stored_filename": stored_filename,
+            "storage_path": str(UPLOAD_DIR / stored_filename),
         }
     )
 
@@ -120,6 +158,14 @@ async def upload_wav_file(file: UploadFile = File(...)):
         )
 
     file_size = len(contents)
+    if file_size > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds maximum allowed size of {MAX_FILE_SIZE_BYTES // (1024*1024)}MB."
+        )
+    if file_size == 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The uploaded .wav audio file is empty (0 bytes).")
+    save_wav_upload(filename, contents)
     logger.info(f"[API-GATEWAY] (Legacy endpoint) Received .WAV File: -> {filename} <- ({file_size} bytes)")
 
     return LegacyGatewayResponse(

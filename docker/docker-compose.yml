@@ -11,6 +11,7 @@ volumes:
   qdrant_data:
   mlflow_data:
   ollama_models:
+  pcg_uploads:
 
 services:
   llm-server:
@@ -81,6 +82,9 @@ services:
     environment:
       - AUDIO_ENGINE_URL=http://audio-engine:8001
       - ORCHESTRATOR_URL=http://agent-orchestrator:8002
+      - UPLOAD_DIR=/data/uploads
+    volumes:
+      - pcg_uploads:/data/uploads
     depends_on:
       - audio-engine
       - agent-orchestrator

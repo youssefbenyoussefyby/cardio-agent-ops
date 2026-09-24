@@ -25,10 +25,11 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH="/app" \
-    PATH="/home/appuser/.local/bin:${PATH}"
+    PATH="/home/appuser/.local/bin:${PATH}" \
+    UPLOAD_DIR="/data/uploads"
 
 # Security: non-root user
-RUN useradd -m -u 1001 appuser
+RUN useradd -m -u 1001 appuser && mkdir -p /data/uploads && chown -R appuser:appuser /data/uploads
 USER appuser
 
 # Copy installed Python packages
@@ -36,6 +37,8 @@ COPY --chown=appuser:appuser --from=builder /root/.local /home/appuser/.local
 
 # Copy application source code
 COPY --chown=appuser:appuser app/ ./app/
+COPY --chown=appuser:appuser screens/ ./screens/
+COPY --chown=appuser:appuser static/ ./static/
 
 EXPOSE 8000
 
