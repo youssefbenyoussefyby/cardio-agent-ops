@@ -41,12 +41,26 @@ services:
     build:
       context: ./services/audio-engine
       dockerfile: Dockerfile
+    image: cardio-agent-ops/audio-engine:latest
     container_name: cardio-audio-engine
     restart: unless-stopped
+    ports:
+      - "8001:8001"
     expose:
       - "8001"
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow-server:5000
+      - MODEL_DIR=/app/models
+      - MODEL_PATH=/app/models/cardio_model.onnx
+      - MODEL_META_PATH=/app/models/cardio_model.json
+      - TARGET_SR=2000
+      - WINDOW_SECONDS=2
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       - mlflow-server
     networks:
