@@ -1,4 +1,6 @@
+import os
 import sys
+import tempfile
 from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
@@ -7,6 +9,13 @@ from fastapi.testclient import TestClient
 root_dir = Path(__file__).resolve().parent.parent
 gateway_dir = root_dir / "services" / "api-gateway"
 audio_engine_dir = root_dir / "services" / "audio-engine"
+
+# The gateway reads UPLOAD_DIR at import time and defaults to the container
+# path /data/uploads, which is not writable on a test runner (and resolves to
+# C:\data\uploads on Windows). Point it at a writable temp directory before
+# importing the app. setdefault so a real UPLOAD_DIR still wins in Docker.
+TEST_UPLOAD_DIR = Path(tempfile.gettempdir()) / "cardio-agent-ops-test-uploads"
+os.environ.setdefault("UPLOAD_DIR", str(TEST_UPLOAD_DIR))
 
 if str(root_dir) not in sys.path:
     sys.path.insert(0, str(root_dir))
