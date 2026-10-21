@@ -42,8 +42,8 @@ jobs:
       - name: Wait for service endpoints
         run: |
           python - <<'PY'
+          import http.client
           import time
-          import urllib.error
           import urllib.request
 
           endpoints = [
@@ -53,16 +53,31 @@ jobs:
               "http://localhost:6333/readyz",
               "http://localhost:5000/",
           ]
+          # A starting container accepts the TCP connection on its published
+          # port before the app inside is listening, so a probe can fail with
+          # a connection reset or a truncated response -- not just a refusal
+          # or a timeout. ConnectionResetError is an OSError but NOT a
+          # urllib.error.URLError, so a narrow (URLError, TimeoutError) catch
+          # lets it escape and kills the step. URLError, HTTPError, TimeoutError
+          # and the connection errors are all OSError; http.client.HTTPException
+          # is not, so catch both.
+          TRANSIENT = (OSError, http.client.HTTPException)
+
           deadline = time.time() + 600
           pending = set(endpoints)
+          attempt = 0
           while pending and time.time() < deadline:
+              attempt += 1
               for endpoint in tuple(pending):
                   try:
                       with urllib.request.urlopen(endpoint, timeout=5):
-                          pending.remove(endpoint)
-                  except (urllib.error.URLError, TimeoutError):
+                          pending.discard(endpoint)
+                          print(f"ready: {endpoint}", flush=True)
+                  except TRANSIENT:
                       pass
               if pending:
+                  if attempt % 6 == 1:
+                      print(f"still waiting on {sorted(pending)}", flush=True)
                   time.sleep(5)
           if pending:
               raise SystemExit(f"Services did not become reachable: {sorted(pending)}")
@@ -83,6 +98,7 @@ jobs:
               wav.writeframes(b"\x00\x00" * 4000)
           PY
           curl --fail --silent --show-error \
+            --retry 5 --retry-delay 2 --retry-all-errors \
             -F "file=@${{ runner.temp }}/pcg-smoke.wav" \
             http://localhost:8000/analyze_pcg \
             --output "${{ runner.temp }}/analysis.json"
