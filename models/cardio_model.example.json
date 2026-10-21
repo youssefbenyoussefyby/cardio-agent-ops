@@ -1,0 +1,10 @@
+{
+  "algorithm": "replace-with-your-model-name",
+  "input_type": "mfcc_vector",
+  "output_type": "logits",
+  "n_features": 29,
+  "class_names": ["normal", "pathological"],
+  "pathological_recall": null,
+  "selection_metric": "recall_pathological",
+  "notes": "Template only. Use metadata exported with the trained ONNX model and verify the input/output contract."
+}

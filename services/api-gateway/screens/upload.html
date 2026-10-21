@@ -18,7 +18,7 @@
     <section class="intro" aria-labelledby="page-title">
       <p class="eyebrow">CARDIO-ACOUSTIC WORKSPACE</p>
       <h1 id="page-title">Upload a heart sound recording</h1>
-      <p class="intro-copy">Add a WAV recording to begin PCG analysis. Your recording will be validated and saved for the processing pipeline.</p>
+      <p class="intro-copy">Add a WAV recording to run the mounted ONNX audio model and request a plain-language explanation from the Groq-hosted LLM.</p>
     </section>
 
     <section class="upload-card" aria-label="WAV file upload">
@@ -41,7 +41,7 @@
 
         <button class="submit-button" id="submit-button" type="submit" disabled><span>Upload recording</span><span aria-hidden="true">→</span></button>
       </form>
-      <div class="notice" role="note"><span aria-hidden="true">ⓘ</span><span>Only WAV recordings are accepted. Files are stored for processing by the analysis pipeline.</span></div>
+      <div class="notice" role="note"><span aria-hidden="true">ⓘ</span><span>Only WAV recordings are accepted. The model result and generated explanation are decision support, not a diagnosis.</span></div>
       <div id="result" class="result" role="status" aria-live="polite" hidden></div>
     </section>
     <footer>Secure upload <span aria-hidden="true">·</span> CardioAgent-Ops API Gateway</footer>

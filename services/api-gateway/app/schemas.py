@@ -17,6 +17,9 @@ class PCGAnalysisResponse(BaseModel):
     sampling_rate_target_hz: int = Field(default=2000, description="Target sampling rate for audio engine")
     message: str = Field(..., description="Informational message or dispatch state")
     details: Optional[Dict[str, Any]] = Field(default=None, description="Diagnostic or routing metadata")
+    acoustic_result: Optional[Dict[str, Any]] = None
+    explanation: Optional[str] = None
+    explanation_status: str = "not_requested"
 
 
 class LegacyGatewayResponse(BaseModel):

@@ -1,0 +1,7 @@
+# Optional override: mount your own ONNX model and metadata over the image's
+# synthetic placeholder. Use from the repository root with:
+# docker compose -f docker-compose.yml -f docker-compose.model.yml up --build -d
+services:
+  audio-engine:
+    volumes:
+      - ./models:/app/models:ro

@@ -53,3 +53,23 @@ def test_extract_features():
     assert "rms_energy" in features
     assert "zero_crossing_rate" in features
     assert features["rms_energy"] > 0
+
+
+def test_window_signal_two_seconds():
+    """Assignment constraint: analysis windows are 2 s (or 5 s) at 2000 Hz."""
+    from src.preprocessor import window_signal
+
+    short = np.ones(100, dtype=np.float32)
+    windowed = window_signal(short, sr=2000, window_seconds=2)
+    assert len(windowed) == 4000
+
+
+def test_mfcc_vector_is_1d_tabular():
+    """Decision Tree / SVM consume 1D MFCC summary features."""
+    from src.preprocessor import extract_mfcc_vector
+
+    t = np.linspace(0, 2, 4000, endpoint=False)
+    signal = np.sin(2 * np.pi * 50 * t).astype(np.float32)
+    vector = extract_mfcc_vector(signal, sr=2000)
+    assert vector.ndim == 1
+    assert vector.shape[0] >= 26

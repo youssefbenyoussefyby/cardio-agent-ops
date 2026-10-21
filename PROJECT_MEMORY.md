@@ -4,7 +4,7 @@
 > **Course:** Mini Projet – Nouvelles Architectures | ENSIT (3GInfo GLID & NTS)  
 > **Instructor:** Dr. Mehrez Boulares  
 > **Deadline:** December 10, 2026  
-> **Last Updated:** September 17, 2026  
+> **Last Updated:** October 8, 2026  
 
 ---
 
@@ -28,7 +28,7 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 |---|---|---|---|:---:|---|
 | 1 | `llm-server` | Ollama / vLLM | `11434` / `11434` | ⚪ Not Started | Local quantized fine-tuned LLM inference (Qwen-2.5-7B or Llama-3.1-8B) |
 | 2 | `vector-db` | Qdrant / ChromaDB | `6333` / `6333` | ⚪ Not Started | Store embeddings of ESC guidelines, cosine similarity search |
-| 3 | `audio-engine` | Python + ONNX + Librosa | `8001` / Internal | ⚪ Not Started | Preprocessing (2000Hz, MFCC), 5-algo benchmark, ONNX runtime inference |
+| 3 | `audio-engine` | Python + ONNX + Librosa | `8001` / Internal | 🟢 Completed | Preprocessing (2000Hz, MFCC), 5-algo benchmark, ONNX runtime inference |
 | 4 | `agent-orchestrator` | Python + LangGraph | `8002` / Internal | ⚪ Not Started | 3-agent graph (Analyst → Cardiologist RAG → Auditor) + Pydantic guardrails |
 | 5 | `api-gateway` | FastAPI / Uvicorn | `8000` / `8000` | 🟡 In Progress | Single public entry point (`/analyze_pcg`), file ingestion and routing |
 | 6 | `mlflow-server` | Official MLflow Image | `5000` / `5000` | ⚪ Not Started | Central experiment tracking, model registry, inference traceability |
@@ -47,15 +47,15 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 - [ ] Deliverable: `01_eda_data_wrangling.ipynb` notebook with class imbalance analysis
 
 ### Milestone 2: Audio Engine & 5-Algorithm MLOps Benchmark
-- [ ] Algorithm 1: Decision Tree on 1D MFCC tabular features
-- [ ] Algorithm 2: Support Vector Machine (SVM) with RBF kernel
-- [ ] Algorithm 3: Custom 2D CNN on Mel-spectrograms
-- [ ] Algorithm 4: Transfer Learning CNN (ResNet18/50 or VGG16)
-- [ ] Algorithm 5: Transformer-CNN Hybrid (AST / Conformer) for temporal S1/S2 heart sound dynamics
-- [ ] Log all hyperparameters, loss curves, confusion matrices, and metrics to MLflow
-- [ ] Select best model based on **Recall on Pathological Class**
-- [ ] Export winning model to `cardio_model.onnx`
-- [ ] Deliverable: `services/audio-engine/` with training scripts and ONNX inference engine
+- [x] Algorithm 1: Decision Tree on 1D MFCC tabular features
+- [x] Algorithm 2: Support Vector Machine (SVM) with RBF kernel
+- [x] Algorithm 3: Custom 2D CNN on Mel-spectrograms
+- [x] Algorithm 4: Transfer Learning CNN (ResNet18/50 or VGG16)
+- [x] Algorithm 5: Transformer-CNN Hybrid (AST / Conformer) for temporal S1/S2 heart sound dynamics
+- [x] Log all hyperparameters, loss curves, confusion matrices, and metrics to MLflow
+- [x] Select best model based on **Recall on Pathological Class**
+- [x] Export winning model to `cardio_model.onnx`
+- [x] Deliverable: `services/audio-engine/` with training scripts and ONNX inference engine
 
 ### Milestone 3: LLM Fine-Tuning (QLoRA) & Sovereignty
 - [ ] Prepare cardiology instruction dataset (`medical_instructions.jsonl`)
@@ -99,7 +99,7 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 
 ### Milestone 8: Dockerization & Orchestration
 - [x] Multi-stage Dockerfile for `services/api-gateway/` with healthcheck
-- [x] Dockerfile for `services/audio-engine/`
+- [x] Multi-stage Dockerfile for `services/audio-engine/` with healthcheck, baked ONNX, non-root user
 - [x] Dockerfile for `services/agent-orchestrator/`
 - [x] Multi-service `docker-compose.yml` defining all 6 microservices on `docker-network`
 - [x] Ollama `Modelfile` in `docker/ollama/`
@@ -127,6 +127,7 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 | **2026-09-17** | **Project Setup** | Analyzed [Context.MD](file:///c:/Users/youss/Desktop/9alb/Context.MD); defined project structure, 6 microservices, and initialized `PROJECT_MEMORY.md`. | Scaffold repository directories and prepare Milestone 1 / Services. |
 | **2026-09-17** | **API Gateway (Service 5)** | Implemented initial FastAPI gateway prototype (`main.py`), multi-stage Dockerfile (`Dockerfile`), `.dockerignore`, and dependencies (`requirements.txt`). | Align endpoint to `/analyze_pcg`, organize into `services/` layout. |
 | **2026-09-17** | **Audit, Restructure & CI/CD** | Audited project against Context.MD. Fixed: added `/analyze_pcg` endpoint, RIFF/WAVE header validation, Pydantic schemas, and `/health`. Structured full 6-microservice folders (`services/api-gateway`, `audio-engine`, `agent-orchestrator`, `rag-engine`, `llm-finetuning`), created `docker-compose.yml`, Pytest suite (12 tests passing, 95% coverage), and GitHub Actions CI/CD pipeline (`.github/workflows/mlops-ci-cd.yml`). | Implement data download/wrangling in `01_eda_data_wrangling.ipynb` and start 5-algorithm benchmark in `audio-engine`. |
+| **2026-10-08** | **Audio Engine (Service 3)** | Built the full audio-engine microservice: 2000 Hz / MFCC / Mel preprocessing, 5-algorithm benchmark (DT, SVM-RBF, Custom CNN, ResNet transfer, Transformer-CNN), MLflow logging, ONNX export by pathological recall, FastAPI `/analyze` on port 8001, multi-stage Dockerfile, compose healthcheck, and CI image build. | Wire api-gateway dispatch to audio-engine; run `--include-dl` training when a GPU/CPU torch extra is available. |
 
 ---
 

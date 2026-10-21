@@ -1,8 +1,3 @@
-# Reference copy of docker-compose.yml in docker/ directory
-# Primary deployment file is at project root for single-command `docker compose up --build`.
-
-version: "3.8"
-
 networks:
   docker-network:
     driver: bridge
@@ -10,21 +5,10 @@ networks:
 volumes:
   qdrant_data:
   mlflow_data:
-  ollama_models:
   pcg_uploads:
 
 services:
-  llm-server:
-    image: ollama/ollama:latest
-    container_name: cardio-llm-server
-    restart: unless-stopped
-    ports:
-      - "11434:11434"
-    volumes:
-      - ollama_models:/root/.ollama
-    networks:
-      - docker-network
-
+  # RAG integration point: Qdrant is available, but no corpus is indexed yet.
   vector-db:
     image: qdrant/qdrant:v1.8.4
     container_name: cardio-vector-db
@@ -37,21 +21,38 @@ services:
     networks:
       - docker-network
 
+  # Service 3: Audio Preprocessing & ONNX Inference Engine
   audio-engine:
     build:
       context: ../services/audio-engine
       dockerfile: Dockerfile
+    image: cardio-agent-ops/audio-engine:latest
     container_name: cardio-audio-engine
     restart: unless-stopped
+    ports:
+      - "8001:8001"
     expose:
       - "8001"
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow-server:5000
+      - MODEL_PATH=/app/models/cardio_model.onnx
+      - MODEL_META_PATH=/app/models/cardio_model.json
+      - TARGET_SR=2000
+      - WINDOW_SECONDS=2
+      - MODEL_DIR=/app/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
-      - mlflow-server
+      mlflow-server:
+        condition: service_started
     networks:
       - docker-network
 
+  # Service 4: Multi-Agent Clinical Orchestrator (LangGraph)
   agent-orchestrator:
     build:
       context: ../services/agent-orchestrator
@@ -61,13 +62,16 @@ services:
     expose:
       - "8002"
     environment:
-      - LLM_HOST=http://llm-server:11434
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - GROQ_BASE_URL=${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
+      - GROQ_MODEL=${GROQ_MODEL:-llama-3.3-70b-versatile}
       - QDRANT_HOST=http://vector-db:6333
       - AUDIO_ENGINE_HOST=http://audio-engine:8001
     depends_on:
-      - llm-server
-      - vector-db
-      - audio-engine
+      vector-db:
+        condition: service_started
+      audio-engine:
+        condition: service_healthy
     networks:
       - docker-network
 
@@ -86,18 +90,21 @@ services:
     volumes:
       - pcg_uploads:/data/uploads
     depends_on:
-      - audio-engine
-      - agent-orchestrator
+      audio-engine:
+        condition: service_healthy
+      agent-orchestrator:
+        condition: service_healthy
     networks:
       - docker-network
 
+  # Service 6: Central MLflow Tracking & Model Registry
   mlflow-server:
     image: ghcr.io/mlflow/mlflow:v2.11.3
     container_name: cardio-mlflow-server
     restart: unless-stopped
     ports:
       - "5000:5000"
-    command: mlflow server --backend-store-uri sqlite:///mlflow.db --default-artifact-root /mlflow/artifacts --host 0.0.0.0 --port 5000
+    command: mlflow server --backend-store-uri sqlite:////mlflow/mlflow.db --default-artifact-root /mlflow/artifacts --host 0.0.0.0 --port 5000
     volumes:
       - mlflow_data:/mlflow
     networks:
