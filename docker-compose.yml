@@ -59,6 +59,8 @@ services:
       dockerfile: Dockerfile
     container_name: cardio-agent-orchestrator
     restart: unless-stopped
+    ports:
+      - "8002:8002"
     expose:
       - "8002"
     environment:
