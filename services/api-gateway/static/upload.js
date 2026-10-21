@@ -55,8 +55,15 @@
       const response = await fetch('/analyze_pcg', { method: 'POST', body });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Upload failed. Please try again.');
+      const acoustic = data.acoustic_result;
+      const explanation = data.explanation
+        ? `<br><br><strong>Explanation</strong><br>${escapeHtml(data.explanation)}`
+        : `<br><br><strong>Explanation unavailable</strong><br>Ollama may be stopped or unreachable. The audio result is still available.`;
+      const prediction = acoustic
+        ? `<br><br><strong>Audio model result</strong><br>Class: ${escapeHtml(acoustic.predicted_class)} · Pathological probability: ${(Number(acoustic.pathological_probability) * 100).toFixed(1)}% · Model: ${escapeHtml(acoustic.algorithm)}`
+        : '';
       result.className = 'result success';
-      result.innerHTML = `<strong>Recording received</strong>${escapeHtml(data.message)}<br>File: ${escapeHtml(data.filename)} · ${formatSize(data.file_size_bytes)}`;
+      result.innerHTML = `<strong>Analysis complete</strong><br>${escapeHtml(data.message)}${prediction}${explanation}<br><br>File: ${escapeHtml(data.filename)} · ${formatSize(data.file_size_bytes)}<br><small>Automated output for clinician review; not a diagnosis.</small>`;
       result.hidden = false;
     } catch (error) {
       result.className = 'result error';

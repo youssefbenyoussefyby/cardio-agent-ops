@@ -30,10 +30,17 @@ class AudioEngine:
         self._load()
 
     def _load(self) -> None:
-        if self.meta_path.exists():
-            self.meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
         if not self.model_path.exists():
             return
+        if not self.meta_path.exists():
+            raise RuntimeError(
+                f"Model metadata is required beside the ONNX file: {self.meta_path}"
+            )
+        self.meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
+        if self.meta.get("input_type") not in {"mfcc_vector", "mel_image"}:
+            raise ValueError("Model metadata input_type must be 'mfcc_vector' or 'mel_image'")
+        if len(self.meta.get("class_names", [])) != 2:
+            raise ValueError("Model metadata must define exactly two class_names in output-index order")
         import onnxruntime as ort
 
         self.session = ort.InferenceSession(
@@ -50,12 +57,10 @@ class AudioEngine:
         prepared = prepare_signal(payload)
         class_names = self.meta.get("class_names", ["normal", "pathological"])
         if self.session is None:
-            summary = prepared["summary"]
-            pathological_probability = min(1.0, float(summary["zero_crossing_rate"]) * 4.0)
-            predicted = 1 if pathological_probability >= 0.5 else 0
-            confidence = max(pathological_probability, 1.0 - pathological_probability)
-        else:
-            predicted, pathological_probability, confidence = self._infer(prepared)
+            raise RuntimeError(
+                f"ONNX model is not loaded at {self.model_path}; install cardio_model.onnx and matching metadata."
+            )
+        predicted, pathological_probability, confidence = self._infer(prepared)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         return {
             "predicted_class": class_names[int(predicted)],
@@ -85,11 +90,12 @@ class AudioEngine:
         first = outputs[0]
         if first.ndim == 2 and first.shape[1] >= 2 and first.dtype != np.int64:
             logits = first[0]
-            if logits.min() < 0 or logits.max() > 1:
+            if self.meta.get("output_type", "logits") == "logits":
                 exp = np.exp(logits - np.max(logits))
                 probs = exp / exp.sum()
             else:
-                probs = logits
+                probs = np.clip(logits, 0.0, 1.0)
+                probs = probs / probs.sum() if probs.sum() else np.full_like(probs, 1.0 / len(probs))
             predicted = int(np.argmax(probs))
             pathological_probability = float(probs[1] if len(probs) > 1 else probs[0])
         else:

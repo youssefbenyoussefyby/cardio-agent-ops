@@ -2,6 +2,7 @@ import logging
 import os
 import re
 import uuid
+import httpx
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException, status
 from fastapi.responses import FileResponse
@@ -40,6 +41,8 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 # Maximum allowed file size (50MB)
 MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
+AUDIO_ENGINE_URL = os.getenv("AUDIO_ENGINE_URL", "").rstrip("/")
+ORCHESTRATOR_URL = os.getenv("ORCHESTRATOR_URL", "http://localhost:8002").rstrip("/")
 
 
 @app.get("/", include_in_schema=False)
@@ -122,20 +125,66 @@ async def analyze_pcg(file: UploadFile = File(...)):
 
     logger.info(f"[API-GATEWAY] Validated PCG .WAV file: '{filename}' ({file_size} bytes)")
 
+    # Without the downstream URL, keep upload-only mode useful for local UI/layout work.
+    # Docker Compose sets this variable and enables actual ONNX inference.
+    if not AUDIO_ENGINE_URL:
+        return PCGAnalysisResponse(
+            status="received",
+            gateway="api-gateway",
+            filename=filename,
+            file_size_bytes=file_size,
+            audio_format="WAV",
+            sampling_rate_target_hz=2000,
+            message="WAV validated and saved. Configure AUDIO_ENGINE_URL to run model inference.",
+            details={"stored_filename": stored_filename, "storage_path": str(UPLOAD_DIR / stored_filename)},
+        )
+
+    timeout = httpx.Timeout(120.0, connect=10.0)
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            audio_response = await client.post(
+                f"{AUDIO_ENGINE_URL}/analyze",
+                files={"file": (filename, contents, "audio/wav")},
+            )
+    except httpx.HTTPError as exc:
+        logger.exception("Audio engine is unavailable")
+        raise HTTPException(status_code=502, detail="Audio engine is unavailable") from exc
+    if audio_response.is_error:
+        raise HTTPException(status_code=audio_response.status_code, detail=audio_response.text)
+    acoustic_result = audio_response.json()
+    explanation = None
+    explanation_status = "not_configured"
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            explanation_response = await client.post(
+                f"{ORCHESTRATOR_URL}/explain", json={"acoustic_result": acoustic_result}
+            )
+        if explanation_response.is_success:
+            explanation = explanation_response.json().get("explanation")
+            explanation_status = explanation_response.json().get("status", "generated")
+        else:
+            explanation_status = "unavailable"
+            logger.warning("Orchestrator returned %s", explanation_response.status_code)
+    except httpx.HTTPError:
+        explanation_status = "unavailable"
+        logger.exception("Orchestrator is unavailable; returning acoustic result only")
+
     return PCGAnalysisResponse(
-        status="received",
+        status="analyzed",
         gateway="api-gateway",
         filename=filename,
         file_size_bytes=file_size,
         audio_format="WAV",
         sampling_rate_target_hz=2000,
-        message="PCG signal validated and saved successfully. It is ready for audio-engine processing.",
+        message="Audio model inference completed. The explanation is generated from the model result when Ollama is available.",
         details={
-            "pipeline": ["audio-engine", "agent-orchestrator", "vector-db", "llm-server"],
-            "target_downstream_service": "audio-engine:8001",
+            "pipeline": ["audio-engine", "agent-orchestrator", "local-ollama"],
             "stored_filename": stored_filename,
             "storage_path": str(UPLOAD_DIR / stored_filename),
-        }
+        },
+        acoustic_result=acoustic_result,
+        explanation=explanation,
+        explanation_status=explanation_status,
     )
 
 

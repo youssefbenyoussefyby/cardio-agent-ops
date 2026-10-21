@@ -1,5 +1,5 @@
 # Service 3 — audio-engine
-# Multi-stage image: Librosa preprocessing + sklearn/ONNX benchmark + ONNX Runtime inference.
+# Build a runnable synthetic placeholder model; mount a trained model at runtime to replace it.
 
 FROM python:3.11-slim AS builder
 
@@ -8,9 +8,9 @@ WORKDIR /build
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/build \
     MODEL_DIR=/build/models \
-    MLFLOW_TRACKING_URI=file:/build/mlruns \
-    PYTHONPATH=/build
+    MLFLOW_TRACKING_URI=file:/build/mlruns
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
@@ -25,7 +25,6 @@ RUN pip install --no-cache-dir --user -r requirements.txt
 COPY src/ ./src/
 RUN python -m src.train --sklearn-only --n-per-class 32
 
-# ----------------------------------------------------
 FROM python:3.11-slim AS runner
 
 WORKDIR /app
@@ -50,6 +49,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /root/.local /home/appuser/.local
 COPY --chown=appuser:appuser src/ ./src/
 COPY --from=builder --chown=appuser:appuser /build/models/ ./models/
+RUN chown -R appuser:appuser /app/models
 
 USER appuser
 

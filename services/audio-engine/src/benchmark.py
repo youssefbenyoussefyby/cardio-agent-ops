@@ -155,6 +155,7 @@ def run_benchmark(
     meta = {
         "algorithm": winner["name"],
         "input_type": input_type,
+        "output_type": "class_labels" if winner.get("framework") == "sklearn" else "logits",
         "n_features": n_features,
         "class_names": CLASS_NAMES,
         "pathological_recall": float(winner["recall_pathological"]),

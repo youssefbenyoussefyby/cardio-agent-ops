@@ -7,23 +7,10 @@ networks:
 volumes:
   qdrant_data:
   mlflow_data:
-  ollama_models:
   pcg_uploads:
 
 services:
-  # Service 1: Local Quantized Medical LLM Server
-  llm-server:
-    image: ollama/ollama:latest
-    container_name: cardio-llm-server
-    restart: unless-stopped
-    ports:
-      - "11434:11434"
-    volumes:
-      - ollama_models:/root/.ollama
-    networks:
-      - docker-network
-
-  # Service 2: ESC Guidelines Vector Database
+  # RAG integration point: Qdrant is available, but no corpus is indexed yet.
   vector-db:
     image: qdrant/qdrant:v1.8.4
     container_name: cardio-vector-db
@@ -50,11 +37,11 @@ services:
       - "8001"
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow-server:5000
-      - MODEL_DIR=/app/models
       - MODEL_PATH=/app/models/cardio_model.onnx
       - MODEL_META_PATH=/app/models/cardio_model.json
       - TARGET_SR=2000
       - WINDOW_SECONDS=2
+      - MODEL_DIR=/app/models
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
       interval: 30s
@@ -62,7 +49,8 @@ services:
       retries: 3
       start_period: 20s
     depends_on:
-      - mlflow-server
+      mlflow-server:
+        condition: service_started
     networks:
       - docker-network
 
@@ -76,13 +64,17 @@ services:
     expose:
       - "8002"
     environment:
-      - LLM_HOST=http://llm-server:11434
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2:3b}
       - QDRANT_HOST=http://vector-db:6333
       - AUDIO_ENGINE_HOST=http://audio-engine:8001
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
-      - llm-server
-      - vector-db
-      - audio-engine
+      vector-db:
+        condition: service_started
+      audio-engine:
+        condition: service_healthy
     networks:
       - docker-network
 
@@ -101,8 +93,10 @@ services:
     volumes:
       - pcg_uploads:/data/uploads
     depends_on:
-      - audio-engine
-      - agent-orchestrator
+      audio-engine:
+        condition: service_healthy
+      agent-orchestrator:
+        condition: service_healthy
     networks:
       - docker-network
 
@@ -113,7 +107,7 @@ services:
     restart: unless-stopped
     ports:
       - "5000:5000"
-    command: mlflow server --backend-store-uri sqlite:///mlflow.db --default-artifact-root /mlflow/artifacts --host 0.0.0.0 --port 5000
+    command: mlflow server --backend-store-uri sqlite:////mlflow/mlflow.db --default-artifact-root /mlflow/artifacts --host 0.0.0.0 --port 5000
     volumes:
       - mlflow_data:/mlflow
     networks:

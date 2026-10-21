@@ -29,11 +29,20 @@ engine = AudioEngine()
 
 @app.get("/health", response_model=HealthResponse)
 async def health_check() -> HealthResponse:
+    if not engine.loaded:
+        raise HTTPException(status_code=503, detail="ONNX model is not loaded")
     return HealthResponse(
         status="healthy",
         model_loaded=engine.loaded,
         model_algorithm=engine.meta.get("algorithm"),
     )
+
+
+@app.get("/ready")
+async def readiness_check() -> dict[str, str]:
+    if not engine.loaded:
+        raise HTTPException(status_code=503, detail="ONNX model is not loaded")
+    return {"status": "ready", "model": str(engine.model_path)}
 
 
 @app.get("/model", response_model=ModelInfoResponse)
@@ -79,7 +88,7 @@ async def analyze_pcg(file: UploadFile = File(...)) -> AcousticInferenceResponse
     except Exception as exc:
         logger.exception("Audio-engine inference failed")
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE if not engine.loaded else status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Failed to preprocess or infer on the PCG recording.",
         ) from exc
 
