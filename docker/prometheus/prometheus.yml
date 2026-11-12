@@ -1,0 +1,64 @@
+# Prometheus scrape configuration for CardioAgent-Ops.
+#
+# Prometheus runs as a Docker service (docker-compose.yml -> `prometheus`) and
+# scrapes the stack over the compose network, so nothing has to be installed
+# on the host.
+#
+# Every FastAPI service exposes /metrics through
+# prometheus-fastapi-instrumentator; Qdrant ships a Prometheus exporter on
+# :6333/metrics. MLflow 2.11 has no Prometheus endpoint, so it is not a
+# target (its runs are visualised in the MLflow UI instead).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+  external_labels:
+    stack: cardio-agent-ops
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          service: prometheus
+          tier: monitoring
+
+  - job_name: api-gateway
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api-gateway:8000"]
+        labels:
+          service: api-gateway
+          tier: edge
+
+  - job_name: audio-engine
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["audio-engine:8001"]
+        labels:
+          service: audio-engine
+          tier: model
+
+  - job_name: agent-orchestrator
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["agent-orchestrator:8002"]
+        labels:
+          service: agent-orchestrator
+          tier: agents
+
+  - job_name: rag-engine
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["rag-engine:8003"]
+        labels:
+          service: rag-engine
+          tier: rag
+
+  - job_name: qdrant
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["vector-db:6333"]
+        labels:
+          service: vector-db
+          tier: storage

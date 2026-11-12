@@ -13,7 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+# Retries + a long timeout: a flaky PyPI connection must not fail the build.
+RUN pip install --no-cache-dir --timeout 120 --retries 10 --user -r requirements.txt
 
 # ----------------------------------------------------
 # Stage 2: Production Container (Non-Root User)

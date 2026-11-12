@@ -1,6 +1,6 @@
 # LLM fine-tuning integration point
 
-The current runnable explanation stage calls the Groq-hosted model `llama-3.3-70b-versatile` (configurable via `GROQ_MODEL`) through the orchestrator. The instruction data and training dependencies here are preparation only; no fine-tuning script or trained adapter is wired into the application yet.
+The current runnable explanation stage calls the Groq-hosted model `openai/gpt-oss-120b` (configurable via `GROQ_MODEL`) through the orchestrator. The instruction data and training dependencies here are preparation only; no fine-tuning script or trained adapter is wired into the application yet.
 
 For the later stage:
 

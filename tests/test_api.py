@@ -80,3 +80,80 @@ def test_legacy_upload_rejects_non_wav(client):
     }
     response = client.post("/api/gateway/audio", files=file_payload)
     assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+def test_analyze_pcg_forwards_agent_metadata(client, valid_wav_bytes, monkeypatch):
+    """The gateway surfaces the LangGraph mode, agent chain and audit verdict."""
+    import app.main as gateway
+
+    audio_payload = {
+        "predicted_class": "pathological",
+        "confidence": 0.674,
+        "pathological_probability": 0.674,
+        "detected_features": ["low_mfcc0"],
+        "algorithm": "svm_rbf",
+        "model_sha256": "d58de19afabd8faf",
+        "threshold": 0.29,
+    }
+    orchestrator_payload = {
+        "status": "generated",
+        "model": "openai/gpt-oss-120b",
+        "explanation": "A cautious multi-agent explanation.",
+        "rag_status": "retrieved",
+        "citations": [
+            {
+                "title": "Cardiology guideline",
+                "source_url": None,
+                "version": "2026",
+                "page": 1,
+                "score": 0.63,
+            }
+        ],
+        "graph_mode": "multi",
+        "agents": ["analyst", "cardiologist", "auditor"],
+        "audit_status": "approved",
+    }
+
+    class _FakeResponse:
+        def __init__(self, payload, status_code=200):
+            self._payload = payload
+            self.status_code = status_code
+            self.is_error = status_code >= 400
+            self.is_success = status_code < 400
+            self.text = ""
+
+        def json(self):
+            return self._payload
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, **kwargs):
+            if url.endswith("/explain"):
+                return _FakeResponse(orchestrator_payload)
+            return _FakeResponse(audio_payload)
+
+    monkeypatch.setattr(gateway, "AUDIO_ENGINE_URL", "http://audio-engine:8001")
+    monkeypatch.setattr(gateway, "ORCHESTRATOR_URL", "http://agent-orchestrator:8002")
+    monkeypatch.setattr(gateway.httpx, "AsyncClient", _FakeAsyncClient)
+
+    response = client.post(
+        "/analyze_pcg",
+        files={"file": ("pcg.wav", io.BytesIO(valid_wav_bytes), "audio/wav")},
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    data = response.json()
+    assert data["status"] == "analyzed"
+    assert data["details"]["graph_mode"] == "multi"
+    assert data["details"]["agents"] == ["analyst", "cardiologist", "auditor"]
+    assert data["details"]["audit_status"] == "approved"
+    assert data["rag_status"] == "retrieved"
+    assert data["citations"][0]["title"] == "Cardiology guideline"

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import time
 from pathlib import Path
@@ -15,6 +17,21 @@ from src.preprocessor import TARGET_SR, WINDOW_SECONDS, prepare_signal
 MODEL_DIR = Path(os.getenv("MODEL_DIR", Path(__file__).resolve().parent.parent / "models"))
 MODEL_PATH = Path(os.getenv("MODEL_PATH", MODEL_DIR / "cardio_model.onnx"))
 META_PATH = Path(os.getenv("MODEL_META_PATH", MODEL_DIR / "cardio_model.json"))
+
+logger = logging.getLogger("audio-engine")
+
+# Set MODEL_SHA256_ENFORCE=1 to refuse to start when the served ONNX does not
+# match the hash recorded in its metadata. Default is warn, so a hand-edited
+# model still starts but the mismatch is visible in the logs and `/model`.
+SHA256_ENFORCE = os.getenv("MODEL_SHA256_ENFORCE", "0").strip().lower() in {"1", "true", "yes"}
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 class AudioEngine:
@@ -41,6 +58,22 @@ class AudioEngine:
             raise ValueError("Model metadata input_type must be 'mfcc_vector' or 'mel_image'")
         if len(self.meta.get("class_names", [])) != 2:
             raise ValueError("Model metadata must define exactly two class_names in output-index order")
+
+        served_sha = file_sha256(self.model_path)
+        self.meta["served_onnx_sha256"] = served_sha
+        declared_sha = str(self.meta.get("onnx_sha256") or "").strip().lower()
+        if declared_sha and declared_sha != served_sha:
+            message = (
+                f"Model provenance mismatch: {self.model_path.name} sha256={served_sha} "
+                f"but {self.meta_path.name} declares onnx_sha256={declared_sha}. "
+                "The served file is not the artefact the metadata describes."
+            )
+            if SHA256_ENFORCE:
+                raise RuntimeError(message)
+            logger.warning(message)
+        else:
+            logger.info("Loaded ONNX model sha256=%s (%s)", served_sha, self.meta.get("algorithm"))
+
         import onnxruntime as ort
 
         self.session = ort.InferenceSession(
@@ -68,6 +101,8 @@ class AudioEngine:
             "pathological_probability": round(float(pathological_probability), 4),
             "detected_features": prepared["detected_features"],
             "algorithm": self.meta.get("algorithm", "unknown"),
+            "model_sha256": self.meta.get("served_onnx_sha256"),
+            "threshold": self.meta.get("threshold"),
             "sampling_rate_hz": TARGET_SR,
             "window_seconds": WINDOW_SECONDS,
             "inference_ms": round(elapsed_ms, 2),
@@ -87,22 +122,57 @@ class AudioEngine:
                 vector = np.pad(vector, (0, max(0, expected[-1] - len(vector))))[: expected[-1]]
             tensor = vector[None, :]
         outputs = self.session.run(None, {input_name: tensor})
-        first = outputs[0]
-        if first.ndim == 2 and first.shape[1] >= 2 and first.dtype != np.int64:
-            logits = first[0]
-            if self.meta.get("output_type", "logits") == "logits":
-                exp = np.exp(logits - np.max(logits))
-                probs = exp / exp.sum()
+        output_type = str(self.meta.get("output_type", "logits"))
+        threshold = float(self.meta.get("threshold", 0.5))
+
+        probs = self._probabilities(outputs, output_type)
+        if probs is not None:
+            pathological_probability = float(np.clip(probs[1] if len(probs) > 1 else probs[0], 0.0, 1.0))
+            if output_type == "probs":
+                # Deployed model: the operating point is the tuned threshold, not 0.5.
+                predicted = int(pathological_probability >= threshold)
             else:
-                probs = np.clip(logits, 0.0, 1.0)
-                probs = probs / probs.sum() if probs.sum() else np.full_like(probs, 1.0 / len(probs))
-            predicted = int(np.argmax(probs))
-            pathological_probability = float(probs[1] if len(probs) > 1 else probs[0])
+                predicted = int(np.argmax(probs))
         else:
-            predicted = int(first[0])
+            predicted = int(np.asarray(outputs[0]).reshape(-1)[0])
             if len(outputs) > 1 and isinstance(outputs[1], np.ndarray) and outputs[1].ndim == 2:
                 pathological_probability = float(outputs[1][0][min(1, outputs[1].shape[1] - 1)])
             else:
                 pathological_probability = 1.0 if predicted == 1 else 0.0
-        confidence = max(pathological_probability, 1.0 - pathological_probability)
+
+        confidence = (
+            pathological_probability if predicted == 1 else 1.0 - pathological_probability
+        )
         return predicted, pathological_probability, confidence
+
+    def _probabilities(self, outputs: list[Any], output_type: str) -> np.ndarray | None:
+        """Return the 2-class score row, whatever order ONNX Runtime emits.
+
+        skl2onnx exports `[label, probabilities]` for classifiers, but the
+        order is not guaranteed. Prefer the output named `probabilities`,
+        otherwise the last float matrix in the output list.
+        """
+        names = [o.name for o in self.session.get_outputs()] if self.session else []
+        row: np.ndarray | None = None
+        if "probabilities" in names:
+            candidate = np.asarray(outputs[names.index("probabilities")], dtype=float)
+            if candidate.ndim == 2 and candidate.shape[1] >= 2:
+                row = candidate[0]
+        if row is None:
+            candidates = [
+                np.asarray(out, dtype=float)
+                for out in outputs
+                if np.asarray(out).ndim == 2 and np.asarray(out).shape[1] >= 2
+            ]
+            if not candidates:
+                return None
+            row = candidates[-1][0]
+
+        if output_type == "logits":
+            exp = np.exp(row - np.max(row))
+            return exp / exp.sum()
+        if output_type == "probs":
+            row = np.clip(row, 0.0, 1.0)
+            total = row.sum()
+            return row / total if total else np.full_like(row, 1.0 / len(row))
+        return row

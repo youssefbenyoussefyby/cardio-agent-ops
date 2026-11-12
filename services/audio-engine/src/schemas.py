@@ -17,6 +17,12 @@ class AcousticInferenceResponse(BaseModel):
     pathological_probability: float = Field(..., ge=0.0, le=1.0)
     detected_features: List[str] = Field(default_factory=list)
     algorithm: str
+    model_sha256: Optional[str] = Field(
+        default=None, description="sha256 of the ONNX file that produced this prediction"
+    )
+    threshold: Optional[float] = Field(
+        default=None, description="Operating point applied to pathological_probability"
+    )
     sampling_rate_hz: int = 2000
     window_seconds: float = 2.0
     inference_ms: float
@@ -28,7 +34,12 @@ class ModelInfoResponse(BaseModel):
     input_type: str
     n_features: Optional[int] = None
     class_names: List[str]
+    candidate: Optional[str] = None
+    threshold: Optional[float] = None
     pathological_recall: Optional[float] = None
+    pathological_precision: Optional[float] = None
+    specificity: Optional[float] = None
+    onnx_sha256: Optional[str] = None
     model_path: str
     notes: Optional[str] = None
 

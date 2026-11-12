@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import time
 import uuid
 import httpx
 from pathlib import Path
@@ -13,11 +14,23 @@ try:
         PCGAnalysisResponse,
         LegacyGatewayResponse
     )
+    from app.metrics import (
+        GATEWAY_ANALYSES,
+        GATEWAY_EXPLANATIONS,
+        GATEWAY_PIPELINE_SECONDS,
+        instrument_app,
+    )
 except ImportError:
     from .schemas import (
         HealthResponse,
         PCGAnalysisResponse,
         LegacyGatewayResponse
+    )
+    from .metrics import (
+        GATEWAY_ANALYSES,
+        GATEWAY_EXPLANATIONS,
+        GATEWAY_PIPELINE_SECONDS,
+        instrument_app,
     )
 
 # Configure logging
@@ -38,6 +51,10 @@ SCREENS_DIR = APP_DIR.parent / "screens"
 STATIC_DIR = APP_DIR.parent / "static"
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "/data/uploads"))
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+# Prometheus: RED metrics per route + the /metrics endpoint scraped by the
+# Prometheus container (see docker-compose.yml and docker/prometheus).
+instrument_app(app)
 
 # Maximum allowed file size (50MB)
 MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
@@ -116,10 +133,15 @@ async def health_check():
 )
 async def analyze_pcg(file: UploadFile = File(...)):
     """Primary endpoint for cardio-acoustic PCG analysis."""
+    started = time.perf_counter()
     filename = file.filename or "unknown.wav"
     contents = await file.read()
 
-    validate_wav_payload(filename, contents)
+    try:
+        validate_wav_payload(filename, contents)
+    except HTTPException:
+        GATEWAY_ANALYSES.labels(status="rejected").inc()
+        raise
     file_size = len(contents)
     stored_filename = save_wav_upload(filename, contents)
 
@@ -128,6 +150,8 @@ async def analyze_pcg(file: UploadFile = File(...)):
     # Without the downstream URL, keep upload-only mode useful for local UI/layout work.
     # Docker Compose sets this variable and enables actual ONNX inference.
     if not AUDIO_ENGINE_URL:
+        GATEWAY_ANALYSES.labels(status="received").inc()
+        GATEWAY_PIPELINE_SECONDS.observe(time.perf_counter() - started)
         return PCGAnalysisResponse(
             status="received",
             gateway="api-gateway",
@@ -147,27 +171,48 @@ async def analyze_pcg(file: UploadFile = File(...)):
                 files={"file": (filename, contents, "audio/wav")},
             )
     except httpx.HTTPError as exc:
+        GATEWAY_ANALYSES.labels(status="engine_unavailable").inc()
+        GATEWAY_PIPELINE_SECONDS.observe(time.perf_counter() - started)
         logger.exception("Audio engine is unavailable")
         raise HTTPException(status_code=502, detail="Audio engine is unavailable") from exc
     if audio_response.is_error:
+        GATEWAY_ANALYSES.labels(status="engine_error").inc()
+        GATEWAY_PIPELINE_SECONDS.observe(time.perf_counter() - started)
         raise HTTPException(status_code=audio_response.status_code, detail=audio_response.text)
     acoustic_result = audio_response.json()
     explanation = None
     explanation_status = "not_configured"
+    rag_status = "not_configured"
+    citations = []
+    agent_chain: list[str] = []
+    graph_mode = "unavailable"
+    audit_status = "not_run"
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             explanation_response = await client.post(
                 f"{ORCHESTRATOR_URL}/explain", json={"acoustic_result": acoustic_result}
             )
         if explanation_response.is_success:
-            explanation = explanation_response.json().get("explanation")
-            explanation_status = explanation_response.json().get("status", "generated")
+            explanation_payload = explanation_response.json()
+            explanation = explanation_payload.get("explanation")
+            explanation_status = explanation_payload.get("status", "generated")
+            rag_status = explanation_payload.get("rag_status", "not_configured")
+            citations = explanation_payload.get("citations", [])
+            agent_chain = explanation_payload.get("agents") or []
+            graph_mode = explanation_payload.get("graph_mode", "single")
+            audit_status = explanation_payload.get("audit_status", "not_run")
         else:
             explanation_status = "unavailable"
             logger.warning("Orchestrator returned %s", explanation_response.status_code)
     except httpx.HTTPError:
         explanation_status = "unavailable"
         logger.exception("Orchestrator is unavailable; returning acoustic result only")
+
+    GATEWAY_ANALYSES.labels(status="analyzed").inc()
+    GATEWAY_EXPLANATIONS.labels(
+        status=explanation_status, audit_status=audit_status
+    ).inc()
+    GATEWAY_PIPELINE_SECONDS.observe(time.perf_counter() - started)
 
     return PCGAnalysisResponse(
         status="analyzed",
@@ -178,13 +223,18 @@ async def analyze_pcg(file: UploadFile = File(...)):
         sampling_rate_target_hz=2000,
         message="Audio model inference completed. The explanation is generated from the model result when the Groq LLM is available.",
         details={
-            "pipeline": ["audio-engine", "agent-orchestrator", "groq-llm"],
+            "pipeline": ["audio-engine", "rag-engine", "agent-orchestrator", "groq-llm"],
+            "graph_mode": graph_mode,
+            "agents": agent_chain,
+            "audit_status": audit_status,
             "stored_filename": stored_filename,
             "storage_path": str(UPLOAD_DIR / stored_filename),
         },
         acoustic_result=acoustic_result,
         explanation=explanation,
         explanation_status=explanation_status,
+        rag_status=rag_status,
+        citations=citations,
     )
 
 

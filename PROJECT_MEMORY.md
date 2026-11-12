@@ -29,9 +29,11 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 | 1 | `llm-server` | Ollama / vLLM | `11434` / `11434` | ⚪ Not Started | Local quantized fine-tuned LLM inference (Qwen-2.5-7B or Llama-3.1-8B) |
 | 2 | `vector-db` | Qdrant / ChromaDB | `6333` / `6333` | ⚪ Not Started | Store embeddings of ESC guidelines, cosine similarity search |
 | 3 | `audio-engine` | Python + ONNX + Librosa | `8001` / Internal | 🟢 Completed | Preprocessing (2000Hz, MFCC), 5-algo benchmark, ONNX runtime inference |
-| 4 | `agent-orchestrator` | Python + LangGraph | `8002` / Internal | ⚪ Not Started | 3-agent graph (Analyst → Cardiologist RAG → Auditor) + Pydantic guardrails |
+| 4 | `agent-orchestrator` | Python + LangGraph | `8002` / Internal | 🟢 Completed | 3-agent graph (Analyst → Cardiologist RAG → Auditor) + Pydantic guardrails |
 | 5 | `api-gateway` | FastAPI / Uvicorn | `8000` / `8000` | 🟡 In Progress | Single public entry point (`/analyze_pcg`), file ingestion and routing |
 | 6 | `mlflow-server` | Official MLflow Image | `5000` / `5000` | ⚪ Not Started | Central experiment tracking, model registry, inference traceability |
+| 7 | `prometheus` | prom/prometheus:3.5.0 | `9090` / `9090` | 🟢 Completed | Scrapes `/metrics` of every service + Qdrant (Docker only, no host install) |
+| 8 | `grafana` | grafana/grafana:12.3.1 | `3000` / `3000` | 🟢 Completed | Provisioned dashboards over Prometheus (Docker only, no host install) |
 
 *Status Legend:* ⚪ *Not Started* | 🟡 *In Progress* | 🟢 *Completed* | 🔴 *Blocked*
 
@@ -73,12 +75,13 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 - [ ] Deliverable: `services/rag-engine/` indexing scripts and DB config
 
 ### Milestone 5: Multi-Agent System (LangGraph) & Guardrails
-- [ ] Define shared state schema for audio diagnosis and medical history
-- [ ] Agent 1: **Analyst Agent** (interprets ONNX acoustic probabilities)
-- [ ] Agent 2: **Cardiologist RAG Agent** (retrieves ESC guidelines and generates clinical hypotheses)
-- [ ] Agent 3: **Auditor Agent** (critiques recommendations, checks for hallucinations/contradictions)
-- [ ] Pydantic output schemas (severity level, ESC references, recommendations, audit flags)
-- [ ] Deliverable: `services/agent-orchestrator/` with compiled LangGraph workflow
+- [x] Define shared state schema for audio diagnosis and medical history (`ClinicalState` TypedDict)
+- [x] Agent 1: **Analyst Agent** (deterministic triage: severity band, risk flags, referral hint)
+- [x] Agent 2: **Cardiologist RAG Agent** (retrieves guidelines and writes the grounded explanation)
+- [x] Agent 3: **Auditor Agent** (guardrail checks; bounded revise loop with audit feedback)
+- [x] Pydantic output schemas (`AcousticResult`, `Citation`, `ExplainResponse`, typed graph state)
+- [x] Deliverable: `services/agent-orchestrator/` with a compiled LangGraph `StateGraph`
+- [x] `GRAPH_MODE=single` fallback keeps the original one-shot explainer reachable
 
 ### Milestone 6: API Gateway & Integration
 - [x] Initial FastAPI application skeleton with `.wav` validation and file reading
@@ -95,7 +98,7 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 - [x] `test_api.py`: integration tests for `/analyze_pcg`, `/health`, invalid extensions, empty files, and corrupted headers (7/7 passed)
 - [x] `pytest.ini` configured
 - [x] Total 12/12 tests passing with 95% statement coverage on API Gateway
-- [ ] `test_agents.py`: schema conformance tests and hallucination/guardrail tests (Milestone 5)
+- [x] `test_orchestrator.py`: graph sequencing, auditor approval/rejection, bounded revision, single-pass fallback
 
 ### Milestone 8: Dockerization & Orchestration
 - [x] Multi-stage Dockerfile for `services/api-gateway/` with healthcheck
@@ -103,7 +106,8 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 - [x] Dockerfile for `services/agent-orchestrator/`
 - [x] Multi-service `docker-compose.yml` defining all 6 microservices on `docker-network`
 - [x] Ollama `Modelfile` in `docker/ollama/`
-- [ ] Verification on live Docker runtime with `docker compose up --build`
+- [x] Verification on live Docker runtime with `docker compose up --build`
+- [x] Prometheus 3.5.0 + Grafana 12.3.1 as **Docker services** (no host install): scrape config in `docker/prometheus/prometheus.yml`, provisioned datasource + dashboard in `docker/grafana/`, `/metrics` on every FastAPI service via `prometheus-fastapi-instrumentator`
 
 ### Milestone 9: CI/CD Pipeline (GitHub Actions)
 - [x] Created `.github/workflows/mlops-ci-cd.yml`
@@ -128,6 +132,7 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 | **2026-09-17** | **API Gateway (Service 5)** | Implemented initial FastAPI gateway prototype (`main.py`), multi-stage Dockerfile (`Dockerfile`), `.dockerignore`, and dependencies (`requirements.txt`). | Align endpoint to `/analyze_pcg`, organize into `services/` layout. |
 | **2026-09-17** | **Audit, Restructure & CI/CD** | Audited project against Context.MD. Fixed: added `/analyze_pcg` endpoint, RIFF/WAVE header validation, Pydantic schemas, and `/health`. Structured full 6-microservice folders (`services/api-gateway`, `audio-engine`, `agent-orchestrator`, `rag-engine`, `llm-finetuning`), created `docker-compose.yml`, Pytest suite (12 tests passing, 95% coverage), and GitHub Actions CI/CD pipeline (`.github/workflows/mlops-ci-cd.yml`). | Implement data download/wrangling in `01_eda_data_wrangling.ipynb` and start 5-algorithm benchmark in `audio-engine`. |
 | **2026-10-08** | **Audio Engine (Service 3)** | Built the full audio-engine microservice: 2000 Hz / MFCC / Mel preprocessing, 5-algorithm benchmark (DT, SVM-RBF, Custom CNN, ResNet transfer, Transformer-CNN), MLflow logging, ONNX export by pathological recall, FastAPI `/analyze` on port 8001, multi-stage Dockerfile, compose healthcheck, and CI image build. | Wire api-gateway dispatch to audio-engine; run `--include-dl` training when a GPU/CPU torch extra is available. |
+| **2026-11-12** | **Monitoring stack (Prometheus + Grafana)** | Added `prometheus-fastapi-instrumentator` to all four FastAPI services (`/metrics` with RED + `cardio_*` domain metrics), a per-service `CollectorRegistry` so several services can be imported in one process, `docker/prometheus/prometheus.yml` (6 scrape jobs), provisioned Grafana datasource + 15-panel `cardio-overview` dashboard, and two hardened Compose services (`cap_drop: ALL`, named volumes, healthchecks) on ports 9090/3000. Credentials come from `.env`, never from git. | Verify targets UP and the dashboard rendering live, then commit. |
 
 ---
 

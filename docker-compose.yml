@@ -6,9 +6,16 @@ volumes:
   qdrant_data:
   mlflow_data:
   pcg_uploads:
+  embedding_model_cache:
+  prometheus_data:
+  grafana_data:
+
+# --- shared hardening -----------------------------------------------------
+# x-restart: &restart   # anchor not used directly; every service restarts unless-stopped
+# Common security defaults are applied per-service below.
 
 services:
-  # RAG integration point: Qdrant is available, but no corpus is indexed yet.
+  # Service 1: Vector database (Qdrant) — RAG guideline store.
   vector-db:
     image: qdrant/qdrant:v1.8.4
     container_name: cardio-vector-db
@@ -20,8 +27,21 @@ services:
       - qdrant_data:/qdrant/storage
     networks:
       - docker-network
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    stop_grace_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # Service 3: Audio Preprocessing & ONNX Inference Engine
+  # Service 2: Audio Preprocessing & ONNX Inference Engine.
+  #
+  # The deployed ONNX is MOUNTED (not baked): ./models -> /app/models:ro.
+  # MODEL_SHA256_ENFORCE=1 makes the container refuse to start unless the
+  # served cardio_model.onnx sha256 matches the hash in cardio_model.json.
   audio-engine:
     build:
       context: ./services/audio-engine
@@ -37,9 +57,12 @@ services:
       - MLFLOW_TRACKING_URI=http://mlflow-server:5000
       - MODEL_PATH=/app/models/cardio_model.onnx
       - MODEL_META_PATH=/app/models/cardio_model.json
+      - MODEL_SHA256_ENFORCE=1
       - TARGET_SR=2000
       - WINDOW_SECONDS=2
       - MODEL_DIR=/app/models
+    volumes:
+      - ./models:/app/models:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
       interval: 30s
@@ -48,11 +71,60 @@ services:
       start_period: 20s
     depends_on:
       mlflow-server:
-        condition: service_started
+        condition: service_healthy
     networks:
       - docker-network
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    stop_grace_period: 10s
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=50m,mode=1777
+      - /home/appuser/.cache:rw,noexec,nosuid,size=100m,uid=1001,gid=1001,mode=0700
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # Service 4: Multi-Agent Clinical Orchestrator (LangGraph)
+  # Service 3: PDF guideline ingestion, local embeddings, and Qdrant retrieval.
+  rag-engine:
+    build:
+      context: ./services/rag-engine
+      dockerfile: Dockerfile
+    container_name: cardio-rag-engine
+    restart: unless-stopped
+    ports:
+      - "8003:8003"
+    environment:
+      - QDRANT_URL=http://vector-db:6333
+      - QDRANT_COLLECTION=${QDRANT_COLLECTION:-cardio_guidelines}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      - MLFLOW_TRACKING_URI=http://mlflow-server:5000
+      - HF_HOME=/home/appuser/.cache/huggingface
+    volumes:
+      - embedding_model_cache:/home/appuser/.cache/huggingface
+    depends_on:
+      vector-db:
+        condition: service_started
+      mlflow-server:
+        condition: service_healthy
+    networks:
+      - docker-network
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    stop_grace_period: 10s
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=200m,mode=1777
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Service 4: Multi-Agent Clinical Orchestrator (LangGraph).
   agent-orchestrator:
     build:
       context: ./services/agent-orchestrator
@@ -66,18 +138,35 @@ services:
     environment:
       - GROQ_API_KEY=${GROQ_API_KEY:-}
       - GROQ_BASE_URL=${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
-      - GROQ_MODEL=${GROQ_MODEL:-llama-3.3-70b-versatile}
-      - QDRANT_HOST=http://vector-db:6333
+      - GROQ_MODEL=${GROQ_MODEL:-openai/gpt-oss-120b}
+      - GRAPH_MODE=${GRAPH_MODE:-multi}
+      - GRAPH_MAX_REVISIONS=${GRAPH_MAX_REVISIONS:-1}
+      - RAG_ENGINE_URL=http://rag-engine:8003
+      - MLFLOW_TRACKING_URI=http://mlflow-server:5000
       - AUDIO_ENGINE_HOST=http://audio-engine:8001
     depends_on:
-      vector-db:
-        condition: service_started
+      rag-engine:
+        condition: service_healthy
       audio-engine:
+        condition: service_healthy
+      mlflow-server:
         condition: service_healthy
     networks:
       - docker-network
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    stop_grace_period: 10s
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=50m,mode=1777
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # Service 5: Central API Gateway (FastAPI)
+  # Service 5: Central API Gateway (FastAPI).
   api-gateway:
     build:
       context: ./services/api-gateway
@@ -96,16 +185,130 @@ services:
         condition: service_healthy
     networks:
       - docker-network
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    stop_grace_period: 10s
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=50m,mode=1777
+      - /data/uploads:rw,noexec,nosuid,size=200m,uid=1001,gid=1001,mode=0700
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # Service 6: Central MLflow Tracking & Model Registry
+  # Service 6: Central MLflow Tracking & Model Registry.
   mlflow-server:
     image: ghcr.io/mlflow/mlflow:v2.11.3
     container_name: cardio-mlflow-server
     restart: unless-stopped
     ports:
       - "5000:5000"
-    command: mlflow server --backend-store-uri sqlite:////mlflow/mlflow.db --default-artifact-root /mlflow/artifacts --host 0.0.0.0 --port 5000
+    command: mlflow server --backend-store-uri sqlite:////mlflow/mlflow.db --default-artifact-root mlflow-artifacts:/ --artifacts-destination /mlflow/artifacts --serve-artifacts --host 0.0.0.0 --port 5000
     volumes:
       - mlflow_data:/mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     networks:
       - docker-network
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    stop_grace_period: 10s
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=200m,mode=1777
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Service 7: Prometheus - metrics store + scraper for the whole stack.
+  #
+  # Runs as a Docker container only (no host install). It scrapes the
+  # /metrics endpoint of every FastAPI service plus Qdrant's built-in
+  # exporter. The scrape list lives in docker/prometheus/prometheus.yml.
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: cardio-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - docker-network
+    cap_drop:
+      - ALL
+    mem_limit: 768m
+    stop_grace_period: 20s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Service 8: Grafana - dashboards for Prometheus.
+  #
+  # The datasource, the dashboard folder and the dashboard itself are
+  # provisioned from docker/grafana so the stack comes up with a working
+  # dashboard and no manual setup. Credentials come from the environment
+  # (GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD in .env), never from git.
+  grafana:
+    image: grafana/grafana:12.3.1
+    container_name: cardio-grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-cardio-local}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+      - GF_SERVER_ROOT_URL=http://localhost:3000
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/dashboards/cardio-overview.json
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/dashboards:/etc/grafana/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:3000/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - docker-network
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    stop_grace_period: 20s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

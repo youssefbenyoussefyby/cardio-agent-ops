@@ -3,10 +3,22 @@ name: MLOps CI/CD Pipeline
 on:
   push:
     branches: [ main, master ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ main, master ]
 
+permissions:
+  contents: read
+  packages: write
+
+env:
+  PYTHON_VERSION: "3.11"
+
 jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Unit + integration tests (gateway, audio engine, orchestrator, RAG).
+  #    Includes tests/test_ml_contract.py: the deployed ONNX contract + sha256.
+  # ---------------------------------------------------------------------------
   tests:
     name: Run Python test suite
     runs-on: ubuntu-latest
@@ -18,16 +30,54 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ env.PYTHON_VERSION }}
       - name: Install test dependencies
-        run: python -m pip install -r requirements.txt numpy scipy "httpx==0.27.2" pytest pytest-cov
+        run: python -m pip install --quiet -r requirements-dev.txt
       - name: Run tests
         run: python -m pytest --cov --cov-report=xml
 
+  # ---------------------------------------------------------------------------
+  # 2. Model contract job — fails fast (seconds, no Docker) if the deployed
+  #    cardio_model.onnx drifts from its metadata / sha256.
+  # ---------------------------------------------------------------------------
+  ml-contract:
+    name: Model contract and provenance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install contract-test dependencies
+        run: python -m pip install --quiet numpy onnxruntime pytest
+      - name: Run model contract tests
+        run: python -m pytest tests/test_ml_contract.py -q
+      - name: Prove committed ONNX matches its declared sha256
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+
+          onnx = Path("models/cardio_model.onnx")
+          meta = json.loads(Path("models/cardio_model.json").read_text())
+          served = hashlib.sha256(onnx.read_bytes()).hexdigest()
+          declared = str(meta.get("onnx_sha256", "")).strip().lower()
+          assert declared, "cardio_model.json is missing onnx_sha256"
+          assert served == declared, f"drift: served={served} declared={declared}"
+          print(f"provenance OK: {served}")
+          PY
+
+  # ---------------------------------------------------------------------------
+  # 3. Compose smoke test — builds the stack and drives a WAV through the
+  #    gateway, asserting a real ONNX prediction comes back.
+  # ---------------------------------------------------------------------------
   compose-smoke:
     name: Build and smoke-test the Compose stack
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    needs: [ tests, ml-contract ]
 
     steps:
       - name: Checkout repository
@@ -50,17 +100,10 @@ jobs:
               "http://localhost:8000/health",
               "http://localhost:8001/health",
               "http://localhost:8002/health",
+              "http://localhost:8003/health",
               "http://localhost:6333/readyz",
               "http://localhost:5000/",
           ]
-          # A starting container accepts the TCP connection on its published
-          # port before the app inside is listening, so a probe can fail with
-          # a connection reset or a truncated response -- not just a refusal
-          # or a timeout. ConnectionResetError is an OSError but NOT a
-          # urllib.error.URLError, so a narrow (URLError, TimeoutError) catch
-          # lets it escape and kills the step. URLError, HTTPError, TimeoutError
-          # and the connection errors are all OSError; http.client.HTTPException
-          # is not, so catch both.
           TRANSIENT = (OSError, http.client.HTTPException)
 
           deadline = time.time() + 600
@@ -81,7 +124,20 @@ jobs:
                   time.sleep(5)
           if pending:
               raise SystemExit(f"Services did not become reachable: {sorted(pending)}")
-          print("Gateway, audio engine, orchestrator, Qdrant, and MLflow are reachable.")
+          print("Gateway, audio engine, RAG, orchestrator, Qdrant, and MLflow are reachable.")
+          PY
+
+      - name: Assert the served ONNX is the committed artefact
+        run: |
+          python - <<'PY'
+          import hashlib, json, urllib.request
+          from pathlib import Path
+
+          committed = hashlib.sha256(Path("models/cardio_model.onnx").read_bytes()).hexdigest()
+          with urllib.request.urlopen("http://localhost:8001/model", timeout=10) as resp:
+              served = json.load(resp).get("onnx_sha256")
+          assert served == committed, f"served={served} committed={committed}"
+          print(f"served model provenance OK: {served}")
           PY
 
       - name: Send a WAV through the full prediction path
@@ -120,3 +176,80 @@ jobs:
       - name: Stop stack
         if: always()
         run: docker compose down -v
+
+  # ---------------------------------------------------------------------------
+  # 4. Release — build and push each service image to GHCR, tagged by commit
+  #    SHA (+ latest on the default branch), so a deploy can be rolled back by
+  #    tag. Runs only on push (not on pull requests).
+  # ---------------------------------------------------------------------------
+  build-push:
+    name: Build and push images (GHCR)
+    if: github.event_name == 'push'
+    needs: [ tests, ml-contract, compose-smoke ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - { name: audio-engine,       context: ./services/audio-engine }
+          - { name: api-gateway,        context: ./services/api-gateway }
+          - { name: agent-orchestrator, context: ./services/agent-orchestrator }
+          - { name: rag-engine,         context: ./services/rag-engine }
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}/${{ matrix.service.name }}
+          tags: |
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.service.context }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  # ---------------------------------------------------------------------------
+  # 5. Deploy — gated behind the `production` environment (manual approval).
+  #    Enable by setting repository variable DEPLOY_ENABLED=true and pointing
+  #    DEPLOY_HOST at the target. Uses the SHA-tagged images pushed above.
+  # ---------------------------------------------------------------------------
+  deploy:
+    name: Deploy (manual approval)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Pull released images
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for svc in audio-engine api-gateway agent-orchestrator rag-engine; do
+            docker pull "ghcr.io/${{ github.repository }}/${svc}:sha-${GITHUB_SHA::7}"
+          done
+
+      - name: Start the stack
+        run: |
+          # On a real host this is where you would `ssh $DEPLOY_HOST` and run
+          # `docker compose up -d --no-build` against the pulled tags.
+          echo "Deploy step is a template: wire DEPLOY_HOST / a self-hosted runner here."

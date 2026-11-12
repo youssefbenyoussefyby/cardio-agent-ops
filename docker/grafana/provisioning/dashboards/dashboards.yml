@@ -1,0 +1,15 @@
+apiVersion: 1
+
+# Dashboard provider: every *.json in /etc/grafana/dashboards is loaded
+# automatically, so the stack ships with a working dashboard.
+providers:
+  - name: cardio
+    orgId: 1
+    folder: CardioAgent-Ops
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards
+      foldersFromFilesStructure: false

@@ -20,6 +20,8 @@ class PCGAnalysisResponse(BaseModel):
     acoustic_result: Optional[Dict[str, Any]] = None
     explanation: Optional[str] = None
     explanation_status: str = "not_requested"
+    rag_status: str = "not_configured"
+    citations: list[Dict[str, Any]] = Field(default_factory=list)
 
 
 class LegacyGatewayResponse(BaseModel):

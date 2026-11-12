@@ -1,4 +1,12 @@
-qdrant-client>=1.8.0
-sentence-transformers>=2.5.0
+fastapi==0.110.0
+uvicorn[standard]==0.28.0
+python-multipart==0.0.9
+# Must match the Qdrant server image (qdrant/qdrant:v1.8.4). Newer clients
+# call /points/query, which that server does not implement (404).
+qdrant-client==1.8.2
+fastembed>=0.3.0,<1.0.0
 pypdf>=4.1.0
 langchain-text-splitters>=0.0.1
+mlflow-skinny==2.11.3
+# Prometheus metrics endpoint (scraped by the Prometheus container).
+prometheus-fastapi-instrumentator==7.0.0

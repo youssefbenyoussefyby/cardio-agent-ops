@@ -62,8 +62,18 @@
       const prediction = acoustic
         ? `<br><br><strong>Audio model result</strong><br>Class: ${escapeHtml(acoustic.predicted_class)} · Pathological probability: ${(Number(acoustic.pathological_probability) * 100).toFixed(1)}% · Model: ${escapeHtml(acoustic.algorithm)}`
         : '';
+      const citations = Array.isArray(data.citations) && data.citations.length
+        ? `<br><br><strong>Guideline sources</strong><ul>${data.citations.map((citation) => {
+          const page = Number(citation.page) || 1;
+          const url = safeHttpUrl(citation.source_url);
+          const source = url
+            ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(citation.title)}</a>`
+            : escapeHtml(citation.title);
+          return `<li>${source} · page ${page}${citation.version ? ` · ${escapeHtml(citation.version)}` : ''}</li>`;
+        }).join('')}</ul>`
+        : '';
       result.className = 'result success';
-      result.innerHTML = `<strong>Analysis complete</strong><br>${escapeHtml(data.message)}${prediction}${explanation}<br><br>File: ${escapeHtml(data.filename)} · ${formatSize(data.file_size_bytes)}<br><small>Automated output for clinician review; not a diagnosis.</small>`;
+      result.innerHTML = `<strong>Analysis complete</strong><br>${escapeHtml(data.message)}${prediction}${explanation}${citations}<br><br>File: ${escapeHtml(data.filename)} · ${formatSize(data.file_size_bytes)}<br><small>Automated output for clinician review; not a diagnosis.</small>`;
       result.hidden = false;
     } catch (error) {
       result.className = 'result error';
@@ -80,5 +90,14 @@
     return String(value).replace(/[&<>"']/g, (char) => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     })[char]);
+  }
+
+  function safeHttpUrl(value) {
+    try {
+      const url = new URL(value);
+      return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
+    } catch {
+      return '';
+    }
   }
 })();

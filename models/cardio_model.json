@@ -1,0 +1,88 @@
+{
+  "algorithm": "svm_rbf",
+  "candidate": "tp3_svm_c2",
+  "source": "TP3",
+  "input_type": "mfcc_vector",
+  "output_type": "probs",
+  "n_features": 29,
+  "feature_names": [
+    "mfcc_0_mean",
+    "mfcc_1_mean",
+    "mfcc_2_mean",
+    "mfcc_3_mean",
+    "mfcc_4_mean",
+    "mfcc_5_mean",
+    "mfcc_6_mean",
+    "mfcc_7_mean",
+    "mfcc_8_mean",
+    "mfcc_9_mean",
+    "mfcc_10_mean",
+    "mfcc_11_mean",
+    "mfcc_12_mean",
+    "mfcc_0_std",
+    "mfcc_1_std",
+    "mfcc_2_std",
+    "mfcc_3_std",
+    "mfcc_4_std",
+    "mfcc_5_std",
+    "mfcc_6_std",
+    "mfcc_7_std",
+    "mfcc_8_std",
+    "mfcc_9_std",
+    "mfcc_10_std",
+    "mfcc_11_std",
+    "mfcc_12_std",
+    "zcr",
+    "rms",
+    "spectral_centroid"
+  ],
+  "class_names": [
+    "normal",
+    "pathological"
+  ],
+  "threshold": 0.29,
+  "selection_metric": "mean_roc_auc",
+  "selection_rule": "highest mean ROC-AUC across folds (threshold-free); recall target used only to set the operating point",
+  "recall_target": 0.8,
+  "pathological_recall": 0.8002,
+  "pathological_precision": 0.5977,
+  "specificity": 0.8421,
+  "cv_metrics": {
+    "folds": [
+      1,
+      2,
+      3
+    ],
+    "group_by": "session",
+    "roc_auc_mean": 0.9128,
+    "roc_auc_std": 0.0048,
+    "recall_mean": 0.7886,
+    "precision_mean": 0.5996
+  },
+  "training": {
+    "n_files": 3775,
+    "n_normal": 2919,
+    "n_abnormal": 856,
+    "seed": 10
+  },
+  "hyperparameters": {
+    "kernel": "rbf",
+    "C": 2.0,
+    "gamma": "scale",
+    "probability": true,
+    "class_weight": "balanced"
+  },
+  "preprocessing": {
+    "target_sr": 2000,
+    "window_seconds": 2.0,
+    "n_fft": 256,
+    "hop_length": 64,
+    "n_mfcc": 13
+  },
+  "onnx_parity": {
+    "max_abs_diff": 1.2530810078126287e-05,
+    "decision_agreement": 1.0
+  },
+  "notes": "Trained on the real PCG dset with session-grouped folds (no patient leakage). Threshold tuned on out-of-fold predictions, not on the test folds.",
+  "onnx_sha256": "d58de19afabd8fafbee57e761c17b09220782b57768e61b87e09aaefa5e64c79"
+}

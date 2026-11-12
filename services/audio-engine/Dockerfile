@@ -1,5 +1,7 @@
 # Service 3 — audio-engine
-# Build a runnable synthetic placeholder model; mount a trained model at runtime to replace it.
+# The ONNX model is NOT baked. `cardio/models` is mounted read-only at
+# /app/models by docker-compose; a startup sha256 gate proves the served file
+# matches its metadata.
 
 FROM python:3.11-slim AS builder
 
@@ -20,10 +22,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+# Retries + a long timeout: a flaky PyPI connection must not fail the build.
+RUN pip install --no-cache-dir --timeout 120 --retries 10 --user -r requirements.txt
 
 COPY src/ ./src/
-RUN python -m src.train --sklearn-only --n-per-class 32
+# Intentional: do NOT train a placeholder model here. The deployed ONNX is
+# mounted at /app/models from `cardio/models` (or cardio/models_variants via
+# docker-compose.variant.yml). A startup sha256 gate (MODEL_SHA256_ENFORCE=1)
+# guarantees the served file matches its metadata.
 
 FROM python:3.11-slim AS runner
 
@@ -48,7 +54,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /root/.local /home/appuser/.local
 COPY --chown=appuser:appuser src/ ./src/
-COPY --from=builder --chown=appuser:appuser /build/models/ ./models/
 RUN chown -R appuser:appuser /app/models
 
 USER appuser

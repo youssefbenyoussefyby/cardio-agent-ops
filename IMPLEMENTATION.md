@@ -5,29 +5,48 @@ built and running today, and separates that from what is scaffolded or still
 planned. For step-by-step local setup see [DEVOPS_GUIDE.md](DEVOPS_GUIDE.md);
 for the original project brief see [Context.MD](Context.MD).
 
-**Last updated:** 2026-10-21
+**Last updated:** 2026-11-12
 
 > **Not a medical device.** The pipeline produces an automated classification and
 > a plain-language rendering of that output. It does not diagnose. The model
-> shipped by default is trained on synthetic data and has no clinical validity
+> shipped by default is trained on a small open PCG research corpus, is not
+> clinically validated, and has no clinical validity
 > (see [Model status](#model-status)).
 
 ---
 
 ## 1. Architecture
 
-Five application services plus two infrastructure containers, orchestrated by
+Five application services plus four infrastructure containers, orchestrated by
 Docker Compose on a single user-defined bridge network (`docker-network`).
 
 | # | Service | Port | Status | Role |
 |---|---------|------|--------|------|
 | 1 | `api-gateway` | 8000 | **Implemented** | Entry point, WAV validation, upload storage, fan-out |
 | 2 | `audio-engine` | 8001 | **Implemented** | PCG preprocessing + ONNX inference |
-| 3 | `agent-orchestrator` | 8002 | **Implemented** | Turns findings into cautious prose via Groq LLM |
-| 4 | `rag-engine` | — | **Stub only** | Guideline retrieval (not built) |
+| 3 | `agent-orchestrator` | 8002 | **Implemented** | LangGraph chain (Analyst -> Cardiologist RAG -> Auditor) generating cautious prose via Groq |
+| 4 | `rag-engine` | 8003 | **Implemented** | PDF ingestion, local embeddings, Qdrant retrieval, MLflow metrics |
 | 5 | `llm-finetuning` | — | **Data only** | Instruction dataset, no training code |
-| 6 | `vector-db` (Qdrant 1.8.4) | 6333/6334 | Running, **empty** | Vector store for future RAG |
+| 6 | `vector-db` (Qdrant 1.8.4) | 6333/6334 | Running | Vector store for uploaded guideline passages |
 | 7 | `mlflow-server` (2.11.3) | 5000 | Running | Tracking / registry, SQLite backend |
+| 8 | `prometheus` (3.5.0) | 9090 | Running | Scrapes `/metrics` of every service + Qdrant |
+| 9 | `grafana` (12.3.1) | 3000 | Running | Provisioned dashboards over Prometheus |
+
+### Observability path
+
+```
+api-gateway ─┐
+audio-engine ┤
+rag-engine ──┼── /metrics (prometheus-fastapi-instrumentator) ──> prometheus:9090 ──> grafana:3000
+orchestrator ┤
+qdrant ──────┘ (built-in exporter on :6333/metrics)
+```
+
+Every service exposes a `/metrics` endpoint with RED metrics
+(`http_requests_total`, `http_request_duration_seconds`) plus domain metrics
+(`cardio_*`). Prometheus is a Docker service; the scrape list lives in
+`docker/prometheus/prometheus.yml`, the Grafana datasource and dashboard are
+provisioned from `docker/grafana/`. See `DEVOPS_GUIDE.md` section 5.
 
 ### Request path
 
@@ -38,13 +57,18 @@ Browser ──POST /analyze_pcg──> api-gateway:8000
                                     │                     └─ ONNX prediction
                                     │
                                     └──POST /explain──> agent-orchestrator:8002
+                                                          ├─ Analyst (deterministic triage)
+                                                          ├─ Cardiologist → rag-engine:8003 → Qdrant
+                                                          ├─ Auditor (guardrails, bounded revise loop)
                                                           └─ Groq API (cloud)
-Browser <──── JSON: acoustic_result + explanation ────────┘
+Browser <── JSON: acoustic_result + explanation + citations ─┘
 ```
 
 Services address each other by Compose DNS name (`http://audio-engine:8001`,
-`http://agent-orchestrator:8002`). The orchestrator reaches Groq over the
-public internet; nothing else leaves the host.
+`http://rag-engine:8003`, `http://agent-orchestrator:8002`). PDF passage text
+and vectors remain in local Qdrant; local FastEmbed generates vectors. The
+orchestrator sends its explanation request and retrieved guideline context to
+the configured OpenAI-compatible provider (Groq by default).
 
 ### Failure isolation
 
@@ -54,6 +78,9 @@ The gateway treats the two downstreams differently, which is deliberate:
   product, so a 502 is returned.
 - **orchestrator failure is non-fatal** — the gateway catches it, sets
   `explanation_status` to `unavailable`, and still returns the prediction.
+- **RAG failure is non-fatal to explanation generation** — the orchestrator
+  marks `rag_status` as `unavailable`, does not claim guideline support, and
+  can still ask the LLM to explain the audio model result.
 
 This is why the stack is useful with no LLM credentials at all, and why CI can
 exercise the full path without a secret.
@@ -124,20 +151,47 @@ The model contract lives in `cardio_model.json` beside the `.onnx` file:
 Class order is load-bearing: `pathological_probability` is read from index 1.
 Reversing the names silently inverts every result.
 
-MLflow logging is best-effort — wrapped in `try/except: pass` so a tracking
-outage cannot fail an inference request.
+Inference and benchmark runs are logged best-effort to MLflow by the audio-engine.
 
 ### agent-orchestrator (`services/agent-orchestrator`)
 
-FastAPI, calls **Groq**'s OpenAI-compatible Chat Completions API with plain
-`httpx` (no vendor SDK, so there is no extra dependency to keep current).
+FastAPI on top of a compiled **LangGraph `StateGraph`** with three agents,
+calling **Groq**'s OpenAI-compatible Chat Completions API through a LangChain
+prompt template (`ChatPromptTemplate`) and plain `httpx`.
+
+```
+Analyst ──> Cardiologist (RAG) ──> Auditor
+                    ^                    |
+                    +── revise ───────+
+```
 
 | Endpoint | Behaviour |
 |----------|-----------|
-| `GET /health` | **Never contacts the LLM.** Returns provider, model, and `llm_configured` |
-| `POST /explain` | Findings in → cautious explanation out; **503** if unconfigured or upstream fails |
+| `GET /health` | **Never contacts the LLM.** Returns provider, model, `graph_mode`, agents, `llm_configured` |
+| `POST /explain` | Findings in → 3-agent chain → cautious explanation + citations; **503** if unconfigured or upstream fails |
 
-Two deliberate design points:
+The agents:
+
+1. **Analyst** — deterministic triage of the acoustic output: probability
+   band (`low` / `borderline` / `elevated` / `high`), risk flags, referral hint.
+   No LLM call, so no invented evidence at this stage.
+2. **Cardiologist** — retrieves guideline passages from `rag-engine` and makes
+   one LLM call grounded in the analyst report and those passages. Retrieved
+   text is explicitly labelled untrusted.
+3. **Auditor** — deterministic guardrails over the draft: it must name the
+   predicted class, state that it is not a diagnosis, mention a clinician, keep
+   any quoted percentage consistent with the model output, avoid prescriptive
+   or diagnostic claims, and reference a guideline when passages were
+   retrieved. A failure is sent back to the Cardiologist once
+   (`GRAPH_MAX_REVISIONS`) with the audit notes; a second failure is returned
+   honestly as `audit_status: rejected`.
+
+The response keeps the original five fields (`status`, `model`, `explanation`,
+`rag_status`, `citations`) and adds `graph_mode`, `agents`, and `audit_status`,
+so the gateway needs no change. `GRAPH_MODE=single` restores the original
+one-shot explainer.
+
+Design points:
 
 - **`/health` is LLM-independent.** The gateway waits on
   `condition: service_healthy`, so if health depended on the LLM, a missing key
@@ -145,28 +199,24 @@ Two deliberate design points:
   with no key.
 - **`/explain` returns 503 rather than degrading silently.** The gateway owns
   the fallback decision; the orchestrator just reports that it cannot help.
-
-The prompt explicitly forbids diagnosing, recommending treatment, implying
-guidelines were consulted, or inventing findings beyond the supplied JSON. The
-response contract (`status`, `model`, `explanation`, `rag_status`) is unchanged
-from the previous Ollama implementation, so swapping providers required no
-gateway changes.
+- **The revision loop is bounded.** `GRAPH_MAX_REVISIONS` prevents an
+  LLM/auditor disagreement from looping; the graph stops and reports the
+  rejection instead.
 
 Because the endpoint is OpenAI-compatible, `GROQ_BASE_URL` + `GROQ_MODEL` can
 be repointed at any compatible provider (including a self-hosted fine-tune)
 with no code change.
 
-> `src/guardrails.py` defines an `AcousticAssessment` model that is **not
-> imported anywhere**. It is currently dead code — either wire it into
-> `/explain` as response validation or delete it.
-
 ### rag-engine and llm-finetuning
 
-Both are placeholders, and the running system does not call either.
+The `rag-engine` accepts approved PDF guidelines through `POST /documents`,
+extracts page-aware chunks, embeds locally with FastEmbed using
+`sentence-transformers/all-MiniLM-L6-v2`, and indexes the vectors and citation
+metadata in Qdrant. `POST /retrieve` returns top-k passages; the orchestrator
+adds them to its prompt and forwards citations through the gateway. No documents
+are crawled or indexed automatically. Ingestion and retrieval runs are tracked
+in the `cardio-rag` MLflow experiment without logging source text or queries.
 
-- **`rag-engine`** — a README, a requirements file, and an empty
-  `src/__init__.py`. Qdrant is up but **no corpus is indexed**, so
-  `rag_status` is hardcoded `not_configured` on every response.
 - **`llm-finetuning`** — `dataset/medical_instructions.jsonl` and
   requirements. No training, evaluation, or export code exists.
 
@@ -178,13 +228,29 @@ Both are placeholders, and the running system does not call either.
 |----------|---------|---------|
 | `GROQ_API_KEY` | *(empty)* | orchestrator — **required for explanations** |
 | `GROQ_BASE_URL` | `https://api.groq.com/openai/v1` | orchestrator |
-| `GROQ_MODEL` | `llama-3.3-70b-versatile` | orchestrator |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | orchestrator |
+| `GRAPH_MODE` | `multi` | orchestrator — `multi` (3-agent LangGraph) or `single` (one-shot) |
+| `GRAPH_MAX_REVISIONS` | `1` | orchestrator — bounded Auditor → Cardiologist revision loop |
 | `AUDIO_ENGINE_URL` | `http://audio-engine:8001` | gateway |
 | `ORCHESTRATOR_URL` | `http://agent-orchestrator:8002` | gateway |
+| `RAG_ENGINE_URL` | `http://rag-engine:8003` | orchestrator |
+| `QDRANT_URL` | `http://vector-db:6333` | RAG engine |
+| `QDRANT_COLLECTION` | `cardio_guidelines` | RAG engine |
+| `EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | RAG engine |
 | `UPLOAD_DIR` | `/data/uploads` | gateway |
 | `MODEL_PATH` / `MODEL_META_PATH` / `MODEL_DIR` | `/app/models/...` | audio-engine |
 | `TARGET_SR` / `WINDOW_SECONDS` | `2000` / `2` | audio-engine |
-| `MLFLOW_TRACKING_URI` | `http://mlflow-server:5000` | audio-engine |
+| `MLFLOW_TRACKING_URI` | `http://mlflow-server:5000` | audio-engine, RAG engine, orchestrator |
+| `GRAFANA_ADMIN_USER` | `admin` | grafana |
+| `GRAFANA_ADMIN_PASSWORD` | `cardio-local` | grafana — **set it in `.env`, never commit it** |
+| `PROMETHEUS_RETENTION` | `15d` | prometheus — time-series retention |
+
+RAG and orchestrator MLflow experiments contain operational metrics and safe
+configuration only; they do not contain PDF passages, retrieval queries, WAV
+recordings, or patient data. RAG ingestion/retrieval require MLflow tracking;
+audio-engine tracking remains best-effort. Compose configures MLflow's HTTP
+artifact proxy so new experiments can upload model/report artifacts without
+requiring client containers to write to the server's filesystem.
 
 Put secrets in a root `.env` (git-ignored). **Never commit `GROQ_API_KEY`**; in
 deployment inject it as a runtime secret. It is read only by the orchestrator
@@ -199,20 +265,32 @@ temp directory before importing the app.
 
 ## 4. Model status
 
-The default stack is runnable because the audio-engine Dockerfile **trains a
-synthetic placeholder during the image build**
-(`python -m src.train --sklearn-only --n-per-class 32`), exporting a decision
-tree to ONNX.
+The default stack serves a **real, mounted model**: `cardio/models/` contains
+`cardio_model.onnx` + `cardio_model.json` (the pool winner `tp3_svm_c2`, a TP3
+SVM-family RBF, threshold 0.29), tracked in git and mounted read-only at
+`/app/models`. Nothing is trained at image build time.
 
-**This placeholder demonstrates plumbing only.** It is not trained on PASCAL,
-PhysioNet, or any real recordings, and its predictions carry no clinical
-meaning whatsoever. Treat any output from it as a wiring test.
+The deployment is provenance-checked: `AudioEngine` re-hashes the served ONNX
+and compares it with `onnx_sha256` in the metadata; with
+`MODEL_SHA256_ENFORCE=1` a mismatch is fatal, and `GET /model` returns the hash
+it is serving.
 
-To use a real model, drop `cardio_model.onnx` and a matching
-`cardio_model.json` into `models/` and start with the override:
+The model was trained on the repaired real PCG `dset` (3 775 usable files,
+session-grouped folds, no patient leakage). Metrics: ROC-AUC 0.913 ± 0.005,
+recall 0.80 at threshold 0.29, precision 0.598, specificity 0.842. These are
+research numbers, not clinical validation.
+
+To serve a different model, either promote a run:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.model.yml up --build -d
+cd ML
+python promote.py --run-id <winner-run-id> --apply
+```
+
+or mount a published variant:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.variant.yml up -d
 ```
 
 Verify `GET /model` reflects your metadata, and confirm the preprocessing in
@@ -223,13 +301,15 @@ returns confident nonsense.
 
 ## 5. Tests
 
-17 tests, run with `python -m pytest`.
+37 tests, run with `python -m pytest`.
 
 | File | Count | Covers |
 |------|-------|--------|
-| `tests/test_api.py` | 7 | Gateway health, valid upload, rejection of non-WAV / empty / bad-RIFF, legacy endpoint |
+| `tests/test_api.py` | 8 | Gateway health, valid upload, rejection of non-WAV / empty / bad-RIFF, legacy endpoint, graph metadata forwarding |
 | `tests/test_audio.py` | 7 | Normalization (incl. all-zero divide-by-zero), pad/truncate, feature extraction, 2 s windowing, 1-D MFCC shape |
-| `tests/test_orchestrator.py` | 3 | LLM-independent health, keyless 503, mocked Groq success |
+| `tests/test_orchestrator.py` | 12 | Health, keyless 503, mocked Groq, citations, graph sequencing, auditor approval/rejection, bounded revision, single-pass fallback |
+| `tests/test_rag.py` | 3 | PDF upload, safe MLflow metadata, retrieval citations, validation |
+| `tests/test_ml_contract.py` | 7 | Deployed ONNX: 29-feature input, `probabilities` `[N,2]` output, threshold, sha256 provenance, per-prediction `model_sha256` |
 
 Two things to know before editing tests:
 
@@ -247,15 +327,29 @@ No test contacts Groq — the success path is mocked.
 
 ## 6. CI/CD
 
-`.github/workflows/mlops-ci-cd.yml`, on push/PR to `main` or `master`. This is
-build validation, **not deployment**.
+`.github/workflows/mlops-ci-cd.yml`, on push/PR to `main` or `master`. The
+first three jobs are build validation; the last two are release/deploy.
 
-**Job `tests`** — validates Compose config, installs deps, runs pytest with
-coverage.
+**Job `tests`** — validates Compose config, installs `requirements-dev.txt`,
+runs pytest with coverage (37 tests, including the model contract and the 3-agent graph).
 
-**Job `compose-smoke`** — builds and starts the whole stack, waits for all five
-health endpoints, posts a generated WAV through the gateway, and asserts a real
-ONNX prediction comes back. Dumps `docker compose logs` on failure.
+**Job `ml-contract`** — fail-fast (no Docker): runs
+`tests/test_ml_contract.py` and asserts the committed ONNX sha256 equals the
+`onnx_sha256` declared in `cardio_model.json`.
+
+**Job `compose-smoke`** — builds and starts the whole stack, waits for the
+gateway, audio engine, RAG engine, orchestrator, Qdrant, and MLflow, asserts
+`/model.onnx_sha256` equals the committed file, posts a generated WAV through
+the gateway, and asserts a real ONNX prediction comes back. Dumps
+`docker compose logs` on failure.
+
+**Job `build-push`** (push only) — builds each service image and pushes to
+GHCR tagged by commit SHA (`latest` on the default branch), so a deploy can be
+rolled back by tag.
+
+**Job `deploy`** — gated behind the `production` environment (manual approval)
+and repository variable `DEPLOY_ENABLED=true`; pulls the SHA-tagged images. It
+is a template: wire `DEPLOY_HOST`/a self-hosted runner to actually apply it.
 
 CI runs with **no `GROQ_API_KEY`**, so no secret leaves the repository. The
 smoke test therefore asserts the prediction path and that the explanation
@@ -283,30 +377,53 @@ orchestrator.
 
 ## 7. Current state summary
 
-**Working end to end:** browser or API upload → validation → storage → 2000 Hz
-preprocessing → ONNX inference → optional Groq explanation → JSON response,
-with graceful degradation when the LLM is unconfigured.
+**Implemented pipeline:** browser or API upload → validation → storage →
+2000 Hz preprocessing → ONNX inference → optional Qdrant guideline retrieval →
+Groq explanation and citations → JSON response.
 
-**Scaffolded but not functional:** RAG retrieval (Qdrant empty,
-`rag_status` always `not_configured`), LLM fine-tuning (dataset only),
-`guardrails.py` (dead code).
+**Verified end to end in Docker (2026-11-12):** all six containers start; the
+gateway, audio engine, RAG engine, and orchestrator report healthy; `/model`
+reports the same sha256 as the committed ONNX; a real abnormal PCG recording
+returns `status: analyzed`, `predicted_class: pathological`,
+`pathological_probability: 0.674`, `algorithm: svm_rbf` at ~5–35 ms warm
+latency; `explanation_status: generated` with `openai/gpt-oss-120b`; the
+response reports `graph_mode: multi`, `agents: [analyst, cardiologist, auditor]`
+and `audit_status: approved`, and the live run exercised the revision loop (the
+first draft was rejected by the Auditor, the Cardiologist rewrote it, the second
+draft passed); a PDF ingested through `/documents` is retrieved by `/retrieve`
+and appears as a citation; MLflow records the inference, retrieval, and
+orchestration runs, including `graph_mode`, `audit_status`, `revision_count` and
+the Analyst's severity band. One
+false positive out of three normal recordings is consistent with the model's
+0.84 specificity.
 
-**Not production-ready.** Before any real patient data: the placeholder model
-must be replaced and clinically validated, and the system needs
+Two environment constraints: host port 8000 can be occupied by another process
+(then the gateway is reachable only inside the Compose network), and
+`qdrant-client` must stay pinned to 1.8.2 for the pinned `qdrant/qdrant:v1.8.4`
+server (newer clients call `/points/query`, which returns 404 there). The RAG
+engine also warms the embedding model at startup, because otherwise the first
+retrieval after a restart exceeds the orchestrator's 30 s timeout.
+
+**Not implemented:** LLM fine-tuning (dataset only). No guideline corpus is
+included; approved PDFs must be uploaded to the RAG API before retrieval can
+return citations.
+
+**Not production-ready.** Before any real patient data: the research model must
+be clinically validated on an external cohort, and the system needs
 authentication, authorization, TLS, a retention/deletion policy for uploaded
-recordings, secrets management, model provenance and versioning, audit
-logging, and monitoring. There is currently **no authentication of any kind** —
-every endpoint is open, and uploaded recordings are stored unencrypted under
-`UPLOAD_DIR`.
+recordings, secrets management, audit logging, and monitoring. Model provenance
+(model registry alias + served sha256) and versioning are now implemented. There
+is currently **no authentication of any kind** — every endpoint is open, and
+uploaded recordings are stored unencrypted under `UPLOAD_DIR`.
 
 ## 8. Suggested next steps
 
-1. **Replace the placeholder model** — train on a real PCG corpus, export ONNX
-   with accurate metadata, and record provenance in MLflow. Nothing downstream
-   is meaningful until this is done.
-2. **RAG** — ingest approved guideline documents, embed, populate Qdrant, and
-   pass retrieved passages *plus source citations* into `/explain`, then return
-   a real `rag_status`.
-3. **Resolve `guardrails.py`** — wire it in as output validation or remove it.
+1. **Validate the model externally** — the deployed `tp3_svm_c2` was selected on
+   an internal 3-fold split (ROC-AUC 0.913); confirm it on an independent cohort
+   before any claim. Export/provenance are already wired (`ML/promote.py`).
+2. **RAG quality** — upload approved guideline documents, evaluate retrieval
+   relevance and citation coverage, and re-embed when changing the model.
+3. **Extend the Auditor** — add guideline-grounded claim checks (the current
+   guardrails are lexical/deterministic; a second LLM judge is optional).
 4. **Harden** — authentication, TLS, upload retention policy, and the rest of
    §7 before any non-synthetic data.

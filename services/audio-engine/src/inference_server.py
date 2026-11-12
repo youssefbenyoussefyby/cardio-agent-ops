@@ -1,10 +1,19 @@
 import json
 import logging
 import os
+import time
 
 from fastapi import FastAPI, File, HTTPException, UploadFile, status
 
 from src.inference import AudioEngine, MODEL_DIR
+from src.metrics import (
+    ANALYSIS_ERRORS,
+    ANALYSIS_SECONDS,
+    MODEL_INFERENCE_MS,
+    PREDICTIONS,
+    instrument_app,
+    publish_model_info,
+)
 from src.schemas import (
     AcousticInferenceResponse,
     BenchmarkSummaryResponse,
@@ -24,7 +33,14 @@ app = FastAPI(
     version="1.0.0",
 )
 
+# Prometheus: RED metrics per route + the /metrics endpoint scraped by the
+# Prometheus container (see docker-compose.yml and docker/prometheus).
+instrument_app(app)
+
 engine = AudioEngine()
+# Publish the served model identity (candidate, threshold, sha256) so Grafana
+# can show which model answered the requests.
+publish_model_info({**engine.meta, "model_path": str(engine.model_path)})
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -53,7 +69,12 @@ async def model_info() -> ModelInfoResponse:
         input_type=str(meta.get("input_type", "mfcc_vector")),
         n_features=meta.get("n_features"),
         class_names=list(meta.get("class_names", ["normal", "pathological"])),
+        candidate=meta.get("candidate"),
+        threshold=meta.get("threshold"),
         pathological_recall=meta.get("pathological_recall"),
+        pathological_precision=meta.get("pathological_precision"),
+        specificity=meta.get("specificity"),
+        onnx_sha256=meta.get("served_onnx_sha256"),
         model_path=str(engine.model_path),
         notes=meta.get("notes"),
     )
@@ -73,24 +94,36 @@ async def benchmark_report() -> BenchmarkSummaryResponse:
 async def analyze_pcg(file: UploadFile = File(...)) -> AcousticInferenceResponse:
     filename = file.filename or "unknown.wav"
     if not filename.lower().endswith(".wav"):
+        ANALYSIS_ERRORS.labels(reason="not_a_wav").inc()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only .wav PCG recordings are accepted.",
         )
     contents = await file.read()
     if len(contents) < 12 or contents[:4] != b"RIFF" or contents[8:12] != b"WAVE":
+        ANALYSIS_ERRORS.labels(reason="bad_riff_header").inc()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Malformed audio file. Missing standard RIFF/WAVE header.",
         )
+    started = time.perf_counter()
     try:
         result = engine.analyze_wav(contents)
     except Exception as exc:
+        ANALYSIS_ERRORS.labels(reason="inference_failed").inc()
         logger.exception("Audio-engine inference failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE if not engine.loaded else status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Failed to preprocess or infer on the PCG recording.",
         ) from exc
+
+    algorithm = str(result.get("algorithm", "unknown"))
+    ANALYSIS_SECONDS.labels(algorithm=algorithm).observe(time.perf_counter() - started)
+    MODEL_INFERENCE_MS.labels(algorithm=algorithm).observe(float(result.get("inference_ms", 0.0)))
+    PREDICTIONS.labels(
+        predicted_class=str(result.get("predicted_class", "unknown")),
+        algorithm=algorithm,
+    ).inc()
 
     try:
         import mlflow
@@ -98,7 +131,21 @@ async def analyze_pcg(file: UploadFile = File(...)) -> AcousticInferenceResponse
         tracking = os.getenv("MLFLOW_TRACKING_URI")
         if tracking:
             mlflow.set_tracking_uri(tracking)
+            mlflow.set_experiment("audio-engine-inference")
             with mlflow.start_run(run_name="onnx-inference"):
+                mlflow.log_params(
+                    {
+                        "algorithm": result["algorithm"],
+                        "model_path": str(engine.model_path),
+                        "model_sha256": result.get("model_sha256") or "",
+                        "threshold": result.get("threshold")
+                        if result.get("threshold") is not None
+                        else "",
+                        "sampling_rate_hz": result["sampling_rate_hz"],
+                        "window_seconds": result["window_seconds"],
+                    }
+                )
+                mlflow.set_tags({"predicted_class": result["predicted_class"]})
                 mlflow.log_metrics(
                     {
                         "pathological_probability": result["pathological_probability"],

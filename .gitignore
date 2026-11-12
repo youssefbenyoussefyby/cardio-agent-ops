@@ -156,7 +156,8 @@ venv/
 ENV/
 env.bak/
 venv.bak/
-/models/*.onnx
+# The deployed ONNX in models/ is tracked on purpose: it is the single source
+# of truth that docker-compose mounts and CI verifies (sha256 in its JSON).
 /models/*.onnx.data
 
 # Spyder project settings
@@ -218,3 +219,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Published model variants (ONNX binaries produced by ML/publish_model.py)
+/models_variants/
+
+# Legacy synthetic trainer output (must never be the deployed model)
+services/audio-engine/models_synthetic/

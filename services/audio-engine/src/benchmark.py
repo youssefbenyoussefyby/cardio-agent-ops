@@ -16,7 +16,7 @@ from sklearn.tree import DecisionTreeClassifier
 from src.dataset import CLASS_NAMES, load_or_synthesize
 from src.dl_models import TORCH_AVAILABLE, export_torch_onnx, train_torch_classifier
 
-MODEL_DIR = Path(os.getenv("MODEL_DIR", Path(__file__).resolve().parent.parent / "models"))
+MODEL_DIR = Path(os.getenv("MODEL_DIR", Path(__file__).resolve().parent.parent / "models_synthetic"))
 
 
 def _mlflow():
@@ -77,8 +77,20 @@ def run_benchmark(
     include_dl: bool = False,
     n_per_class: int = 40,
     output_dir: Path | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     output_dir = Path(output_dir or MODEL_DIR)
+    # Guard: never silently overwrite the deployed model slot (cardio/models).
+    # The deployed ONNX is managed by ML/publish_model.py + ML/promote.py and
+    # mounted read-only by docker-compose. Writing here from the legacy
+    # synthetic trainer would replace the real model with a dummy.
+    DEPLOYED_MODELS = Path(__file__).resolve().parent.parent.parent.parent / "models"
+    if output_dir.resolve() == DEPLOYED_MODELS.resolve() and not force:
+        raise RuntimeError(
+            f"Refusing to write into the deployed model slot {DEPLOYED_MODELS}. "
+            "The legacy trainer writes to services/audio-engine/models by "
+            "default; pass --force to override."
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
 
     X_tab, X_img, y = load_or_synthesize(n_per_class=n_per_class)
@@ -170,4 +182,23 @@ def run_benchmark(
         "exported_onnx": str(onnx_path),
     }
     (output_dir / "benchmark_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    # Keep the selected deployment artifacts with the benchmark that produced them.
+    # Tracking is best-effort so an MLflow outage never prevents model export.
+    if mlflow is not None:
+        try:
+            with mlflow.start_run(run_name="selected-model-artifacts"):
+                mlflow.log_params(
+                    {
+                        "selected_algorithm": winner["name"],
+                        "selection_metric": "recall_pathological",
+                        "n_per_class": n_per_class,
+                        "include_dl": include_dl,
+                    }
+                )
+                mlflow.log_metric("selected_recall_pathological", float(winner["recall_pathological"]))
+                mlflow.log_artifact(str(onnx_path), artifact_path="model")
+                mlflow.log_artifact(str(meta_path), artifact_path="model")
+                mlflow.log_artifact(str(output_dir / "benchmark_report.json"), artifact_path="reports")
+        except Exception:
+            pass
     return report

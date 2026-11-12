@@ -1,0 +1,15 @@
+# Serve a published variant instead of the benchmark winner.
+#
+# The default stack mounts ./models (the SVM-RBF built by ML/benchmark_mlflow.py).
+# This override mounts a folder produced by ML/publish_model.py, so you can try
+# a TP4/TP5/TP6 (or a non-winning benchmark) model without touching ./models.
+#
+#   $env:MODEL_VARIANT="tp4-tree"
+#   docker compose -f docker-compose.yml -f docker-compose.variant.yml up --build -d
+#
+# Use it instead of docker-compose.model.yml, not together with it: both mount
+# /app/models and the last mount wins.
+services:
+  audio-engine:
+    volumes:
+      - "./models_variants/${MODEL_VARIANT:?set MODEL_VARIANT to a folder under cardio/models_variants}:/app/models:ro"
