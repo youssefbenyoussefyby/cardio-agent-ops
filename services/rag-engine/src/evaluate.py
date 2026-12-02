@@ -60,6 +60,38 @@ def score_ranking(relevant_sources: Iterable[str], results: Iterable[dict[str, A
     }
 
 
+def _page_ranges(relevant_pages: Any) -> list[tuple[str, int, int]]:
+    """Validate ``[{"source": <url or title>, "pages": [first, last]}, ...]``."""
+    if not isinstance(relevant_pages, list) or not relevant_pages:
+        raise ValueError("relevant_pages must be a non-empty list")
+    ranges = []
+    for entry in relevant_pages:
+        source, pages = entry.get("source"), entry.get("pages")
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("Each relevant_pages entry needs a source")
+        if not (isinstance(pages, list) and len(pages) == 2 and all(isinstance(n, int) for n in pages)
+                and 1 <= pages[0] <= pages[1]):
+            raise ValueError("pages must be [first, last] with 1 <= first <= last")
+        ranges.append((source.strip(), pages[0], pages[1]))
+    return ranges
+
+
+def score_pages(relevant_pages: Any, results: Iterable[dict[str, Any]], k: int) -> dict[str, float]:
+    """Passage-level scores: a result counts only if its source *and* page are relevant."""
+    ranges = _page_ranges(relevant_pages)
+    ranked = list(results)[:k]
+    hits = [
+        any(source_identifier(item) == src and lo <= int(item.get("page", 0)) <= hi for src, lo, hi in ranges)
+        for item in ranked
+    ]
+    first = next((i + 1 for i, hit in enumerate(hits) if hit), None)
+    return {
+        f"page_hit_at_{k}": 1.0 if first else 0.0,
+        f"page_precision_at_{k}": sum(hits) / k,
+        "page_reciprocal_rank": 1.0 / first if first else 0.0,
+    }
+
+
 def evaluate_cases(
     cases: Iterable[dict[str, Any]],
     retrieve: Callable[[str, int], list[dict[str, Any]]],
@@ -76,16 +108,19 @@ def evaluate_cases(
         if not isinstance(relevant, list) or not relevant:
             raise ValueError(f"Case {index} must provide a non-empty relevant_sources list")
         k = int(case.get("k", default_k))
-        result = score_ranking(relevant, retrieve(query, k), k)
+        results = retrieve(query, k)
+        result = score_ranking(relevant, results, k)
+        if case.get("relevant_pages") is not None:
+            result.update(score_pages(case["relevant_pages"], results, k))
         # Query and source strings are deliberately excluded from persisted output.
         per_case.append({"case_index": index, "k": k, **result})
     if not per_case:
         raise ValueError("The evaluation JSONL contains no cases")
-    metric_names = [key for key in per_case[0] if key not in {"case_index", "k"}]
-    summary = {
-        f"mean_{metric}": sum(float(row[metric]) for row in per_case) / len(per_case)
-        for metric in metric_names
-    }
+    metric_names = sorted({key for row in per_case for key in row} - {"case_index", "k"})
+    summary = {}
+    for metric in metric_names:
+        values = [float(row[metric]) for row in per_case if metric in row]
+        summary[f"mean_{metric}"] = sum(values) / len(values)
     return {"query_count": len(per_case), "summary": summary, "per_case": per_case}
 
 
@@ -131,7 +166,8 @@ def main() -> None:
     report = evaluate_cases(cases, retrieve, args.top_k)
     report["gold_jsonl_sha256"] = _sha256(args.gold_jsonl)
     report["top_k_default"] = args.top_k
-    report["evaluation_method"] = "exact source URL/title match; macro mean across supplied cases"
+    report["evaluation_method"] = ("exact source URL/title match; page metrics also require the page to lie "
+                                   "in a gold range; macro mean across supplied cases")
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
     args.output_json.write_text(json.dumps(report, indent=2), encoding="utf-8")
 

@@ -4,6 +4,7 @@ import hashlib
 import io
 import logging
 import os
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -105,6 +106,7 @@ class DocumentIngestResponse(BaseModel):
     status: str
     document_id: str
     pages_indexed: int
+    pages_skipped: int = 0
     chunks_indexed: int
     collection: str
     embedding_model: str
@@ -287,6 +289,30 @@ def _ensure_collection(client: Any, vector_size: int) -> None:
     )
 
 
+# Guideline PDFs end with reference lists and a member-society appendix and
+# start with a table of contents. Their chunks match clinical queries on
+# vocabulary alone and crowd out the recommendations, so whole pages are
+# skipped. Thresholds were measured on the three indexed ESC guidelines:
+# they flag exactly the trailing reference pages, the society list and the
+# contents pages, and no kept chunk contains two or more citations.
+_CITATION = re.compile(r"\b(?:19|20)\d{2};\s?\d+(?:\(\d+\))?:\s?[a-z]?\d+")  # 2017;38:2739
+_SOCIETY = re.compile(r"Society of Cardiology|Cardiac Society|Heart Association|Society of Cardiologists",
+                      re.IGNORECASE)
+_DOT_LEADER = re.compile(r"\.{6,}")
+
+
+def _boilerplate_reason(page_text: str) -> str | None:
+    """'references', 'society_list' or 'contents' for a non-clinical page, else None."""
+    length = max(len(page_text), 1)
+    if len(_CITATION.findall(page_text)) * 1000 / length >= 1.5:
+        return "references"
+    if len(_SOCIETY.findall(page_text)) >= 6:
+        return "society_list"
+    if len(_DOT_LEADER.findall(page_text)) >= 8:
+        return "contents"
+    return None
+
+
 def _chunks_for_pages(pages: list[str]) -> list[dict[str, Any]]:
     from langchain_text_splitters import RecursiveCharacterTextSplitter
 
@@ -297,7 +323,7 @@ def _chunks_for_pages(pages: list[str]) -> list[dict[str, Any]]:
     )
     chunks: list[dict[str, Any]] = []
     for page_number, text in enumerate(pages, start=1):
-        if not text.strip():
+        if not text.strip() or _boilerplate_reason(text):
             continue
         for chunk in splitter.create_documents([text]):
             chunks.append(
@@ -374,6 +400,7 @@ def ingest_pdf(
         )
 
     pages = _read_pdf_pages(contents)
+    pages_skipped = sum(1 for page in pages if page.strip() and _boilerplate_reason(page))
     chunks = _chunks_for_pages(pages)
     if not chunks:
         raise HTTPException(
@@ -432,12 +459,10 @@ def ingest_pdf(
                         match=models.MatchValue(value=document_id),
                     )
                 ],
-                must_not=[
-                    models.FieldCondition(
-                        key="content_hash",
-                        match=models.MatchValue(value=content_hash),
-                    )
-                ],
+                # Remove every older point of this document: a changed PDF *and*
+                # an unchanged PDF re-chunked with different rules (whose
+                # stale chunks share the content hash).
+                must_not=[models.HasIdCondition(has_id=[point.id for point in points])],
             ),
             wait=True,
         )
@@ -454,6 +479,7 @@ def ingest_pdf(
     report = {
         "operation": "ingest",
         "pages_indexed": len(pages),
+        "pages_skipped_boilerplate": pages_skipped,
         "chunks_indexed": len(chunks),
         "extracted_characters": sum(len(page) for page in pages),
         "elapsed_ms": round(elapsed_ms, 2),
@@ -482,6 +508,7 @@ def ingest_pdf(
         status="indexed",
         document_id=document_id,
         pages_indexed=len(pages),
+        pages_skipped=pages_skipped,
         chunks_indexed=len(chunks),
         collection=QDRANT_COLLECTION,
         embedding_model=EMBEDDING_MODEL_ID,

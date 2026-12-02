@@ -58,7 +58,7 @@ class _FakeQdrant:
         self.points.extend(kwargs["points"])
 
     def delete(self, **kwargs):
-        return None
+        self.deleted_with = kwargs["points_selector"]
 
     def search(self, **kwargs):
         self.search_filter = kwargs["query_filter"]
@@ -75,6 +75,7 @@ def _fake_qdrant_models():
         Filter=factory,
         FieldCondition=factory,
         MatchValue=factory,
+        HasIdCondition=factory,
     )
 
 
@@ -109,6 +110,8 @@ def test_ingest_pdf_indexes_chunks_and_tracks_only_safe_metadata(monkeypatch):
     assert embedder.batch_size == rag.EMBED_BATCH_SIZE <= 32
     assert response.json()["chunks_indexed"] == 1
     assert len(qdrant.points) == 1
+    # Re-ingestion removes all other points of the document, not only other PDF versions.
+    assert qdrant.deleted_with.must_not[0].has_id == [qdrant.points[0].id]
     assert qdrant.points[0].payload["text"] == "guideline passage"
     assert tracked[0][0] == "document-ingestion"
     assert "guideline passage" not in repr(tracked)
@@ -164,3 +167,27 @@ def test_ingest_rejects_non_pdf_upload():
         data={"title": "Clinical guideline"},
     )
     assert response.status_code == 400
+
+
+_CLINICAL = ("Transthoracic echocardiography is recommended in patients with a heart murmur suggestive of "
+             "valvular heart disease to assess severity, aetiology and ventricular function. " * 6)
+_REFERENCES = " ".join(f"{i}. Author A, Author B. Title of trial {i}. Eur Heart J 20{10 + i % 10};{30 + i}:{100 + i}-{110 + i}."
+                       for i in range(1, 25))
+_SOCIETIES = "; ".join(f"Country{i}: National Society of Cardiology, Person {i}" for i in range(12))
+_CONTENTS = "\n".join(f"{i}. Section {i} ........................................ {i * 3}" for i in range(1, 15))
+
+
+def test_boilerplate_pages_are_recognised():
+    rag = _load_rag()
+    assert rag._boilerplate_reason(_REFERENCES) == "references"
+    assert rag._boilerplate_reason(_SOCIETIES) == "society_list"
+    assert rag._boilerplate_reason(_CONTENTS) == "contents"
+    assert rag._boilerplate_reason(_CLINICAL) is None
+    # A clinical paragraph citing one trial is kept.
+    assert rag._boilerplate_reason(_CLINICAL + " (Eur Heart J 2021;42:3599-3726)") is None
+
+
+def test_chunking_skips_boilerplate_pages_but_keeps_page_numbers():
+    rag = _load_rag()
+    chunks = rag._chunks_for_pages([_CONTENTS, _CLINICAL, _REFERENCES, _SOCIETIES])
+    assert chunks and {chunk["page"] for chunk in chunks} == {2}

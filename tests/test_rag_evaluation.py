@@ -55,3 +55,30 @@ def test_evaluate_cases_reports_aggregate_without_persisting_queries():
 def test_evaluate_cases_rejects_empty_input():
     with pytest.raises(ValueError, match="contains no cases"):
         evaluator.evaluate_cases([], lambda query, k: [], default_k=3)
+
+
+def test_page_metrics_need_the_right_page_not_just_the_right_document():
+    gold = [{"source": "https://doi.org/x", "pages": [10, 12]}]
+    results = [
+        {"source_url": "https://doi.org/x", "page": 60},   # right document, reference page
+        {"source_url": "https://doi.org/y", "page": 11},   # wrong document
+        {"source_url": "https://doi.org/x", "page": 11},   # relevant
+        {"source_url": "https://doi.org/x", "page": 12},   # relevant
+    ]
+    scores = evaluator.score_pages(gold, results, 4)
+    assert scores == {"page_hit_at_4": 1.0, "page_precision_at_4": 0.5, "page_reciprocal_rank": pytest.approx(1 / 3)}
+
+
+def test_page_ranges_are_validated():
+    with pytest.raises(ValueError, match="first, last"):
+        evaluator.score_pages([{"source": "x", "pages": [5, 2]}], [], 4)
+
+
+def test_page_metrics_are_averaged_only_over_cases_that_define_them():
+    cases = [
+        {"query": "aortic stenosis", "relevant_sources": ["x"], "relevant_pages": [{"source": "x", "pages": [1, 1]}]},
+        {"query": "heart failure", "relevant_sources": ["x"]},
+    ]
+    report = evaluator.evaluate_cases(cases, lambda q, k: [{"source_url": "x", "page": 1}], 4)
+    assert report["summary"]["mean_page_hit_at_4"] == 1.0
+    assert report["summary"]["mean_recall_at_4"] == 1.0
