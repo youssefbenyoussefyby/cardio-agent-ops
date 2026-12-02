@@ -402,5 +402,54 @@ def test_pipeline_agents_chain(
         "audio-engine",
         "rag-engine",
         "agent-orchestrator",
-        "groq-llm",
     ]
+    assert "explanation_writer" in details
+
+
+def test_model_list_is_proxied_from_the_audio_engine(monkeypatch):
+    """The UI's model list comes from the audio engine, trimmed to display fields."""
+    engine_payload = {
+        "default_model_variant": "svm_rbf",
+        "models": [
+            {"model_variant": "resnet18", "algorithm": "resnet18", "input_type": "mel_windows",
+             "feature_contract_version": "mel_64x126_2k_v2", "threshold": 0.59,
+             "pathological_recall": 0.84, "specificity": 0.87, "feature_names": ["x"] * 3},
+            {"model_variant": "svm_rbf", "algorithm": "svm_rbf", "input_type": "mfcc_vector"},
+        ],
+    }
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url: str, **kwargs):
+            assert url == "http://audio-engine:8001/models"
+            response = _FakeResponse(engine_payload)
+            response.raise_for_status = lambda: None
+            return response
+
+    monkeypatch.setattr(gateway, "AUDIO_ENGINE_URL", "http://audio-engine:8001")
+    monkeypatch.setattr(gateway.httpx, "AsyncClient", _FakeAsyncClient)
+    data = TestClient(gateway.app).get("/api/models").json()
+    assert data["default_model_variant"] == "svm_rbf"
+    assert [m["model_variant"] for m in data["models"]] == ["resnet18", "svm_rbf"]
+    assert "feature_names" not in data["models"][0]
+    assert data["models"][0]["input_type"] == "mel_windows"
+
+
+@pytest.mark.parametrize("variant", ["../etc", "SVM RBF", "x" * 41])
+def test_malformed_model_variant_is_rejected_before_inference(monkeypatch, valid_wav_bytes, variant):
+    requests_log = _patch_pipeline(monkeypatch)
+    response = TestClient(gateway.app).post(
+        "/analyze_pcg",
+        files={"file": ("beat.wav", io.BytesIO(valid_wav_bytes), "audio/wav")},
+        data={"model_variant": variant},
+    )
+    assert response.status_code in (status.HTTP_400_BAD_REQUEST, status.HTTP_422_UNPROCESSABLE_ENTITY)
+    assert requests_log == []

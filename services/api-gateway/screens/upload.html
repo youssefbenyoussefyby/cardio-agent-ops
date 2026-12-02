@@ -19,7 +19,7 @@
     <section class="intro" aria-labelledby="page-title">
       <p class="eyebrow">CARDIO-ACOUSTIC WORKSPACE</p>
       <h1 id="page-title">Upload a heart sound recording</h1>
-      <p class="intro-copy">Add a WAV recording to run the mounted ONNX audio model and request a plain-language explanation from the Groq-hosted LLM.</p>
+      <p class="intro-copy">Add a WAV recording to run the selected ONNX audio model, then the agent chain (Analyst → Cardiologist with ESC guideline retrieval → Auditor) writes a plain-language, audited explanation.</p>
     </section>
 
     <section class="upload-card" aria-label="WAV file upload">
@@ -30,7 +30,7 @@
             <option value="svm_rbf">SVM RBF · exploratory candidate</option>
             <option value="decision_tree">Decision Tree · exploratory</option>
           </select>
-          <small>Side-by-side candidate comparison; selecting a model does not make it the official production choice.</small>
+          <small>Every benchmarked model that is loaded can be compared; the default is the one chosen by the recall-first selection rule.</small>
         </div>
         <label class="drop-zone" id="drop-zone" for="audio-file">
           <span class="upload-icon" aria-hidden="true">

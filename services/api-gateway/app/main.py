@@ -182,6 +182,29 @@ def validate_wav_payload(filename: str, contents: bytes) -> None:
         )
 
 
+MODEL_VARIANT_PATTERN = re.compile(r"[a-z0-9_]{1,40}")
+
+
+@app.get("/api/models", include_in_schema=True)
+async def list_models() -> dict:
+    """Variants loaded in the audio engine (benchmark slot + exported candidates)."""
+    if not AUDIO_ENGINE_URL:
+        return {"default_model_variant": "svm_rbf", "models": []}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=2.0)) as client:
+            response = await client.get(f"{AUDIO_ENGINE_URL}/models")
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Audio engine is unavailable") from exc
+    keep = ("model_variant", "algorithm", "input_type", "feature_contract_version", "threshold",
+            "pathological_recall", "specificity", "model_version")
+    return {
+        "default_model_variant": payload.get("default_model_variant"),
+        "models": [{k: m.get(k) for k in keep} for m in payload.get("models", [])],
+    }
+
+
 @app.get("/health", response_model=HealthResponse, status_code=status.HTTP_200_OK)
 async def health_check():
     """Health check probe endpoint for Docker and orchestrator."""
@@ -213,10 +236,12 @@ async def analyze_pcg(
     except HTTPException:
         GATEWAY_ANALYSES.labels(status="rejected").inc()
         raise
-    if model_variant not in {"svm_rbf", "decision_tree"}:
+    # Shape check only: the audio engine owns the list of loaded variants and
+    # rejects unknown names (GET /api/models lists them for the UI).
+    if not MODEL_VARIANT_PATTERN.fullmatch(model_variant):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unknown model variant. Choose svm_rbf or decision_tree.",
+            detail="Unknown model variant. GET /api/models lists the loaded variants.",
         )
     file_size = len(contents)
     stored_filename = save_wav_upload(filename, contents)
@@ -307,6 +332,7 @@ async def analyze_pcg(
     agent_chain: list[str] = []
     graph_mode = "unavailable"
     audit_status = "not_run"
+    writer = None
     try:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(ORCHESTRATOR_TIMEOUT_SECONDS, connect=10.0)
@@ -323,6 +349,7 @@ async def analyze_pcg(
             agent_chain = explanation_payload.get("agents") or []
             graph_mode = explanation_payload.get("graph_mode", "single")
             audit_status = explanation_payload.get("audit_status", "not_run")
+            writer = explanation_payload.get("model")
         else:
             explanation_status = "unavailable"
             logger.warning("Orchestrator returned %s", explanation_response.status_code)
@@ -343,9 +370,13 @@ async def analyze_pcg(
         file_size_bytes=file_size,
         audio_format="WAV",
         sampling_rate_target_hz=SAMPLING_RATE_TARGET_HZ,
-        message="Audio model inference completed. The explanation is generated from the model result when the Groq LLM is available.",
+        message=(
+            "Audio model inference completed. The explanation is written from the model result by the "
+            "agent chain (LLM when configured, offline template otherwise) and checked by the Auditor."
+        ),
         details={
-            "pipeline": ["audio-engine", "rag-engine", "agent-orchestrator", "groq-llm"],
+            "pipeline": ["audio-engine", "rag-engine", "agent-orchestrator"],
+            "explanation_writer": writer,
             "model_variant": model_variant,
             "graph_mode": graph_mode,
             "agents": agent_chain,

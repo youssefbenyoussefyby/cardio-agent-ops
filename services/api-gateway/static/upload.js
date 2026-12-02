@@ -8,6 +8,31 @@
   const result = document.querySelector('#result');
   let file = null;
 
+  // Fill the model list from the audio engine, so exported deep variants appear
+  // without editing this page. The static options stay if the call fails.
+  const LABELS = {
+    svm_rbf: 'SVM RBF', decision_tree: 'Decision Tree', custom_cnn: 'Custom CNN',
+    resnet18: 'ResNet18 transfer', transformer_cnn: 'Transformer-CNN',
+  };
+  fetch('/api/models')
+    .then((response) => (response.ok ? response.json() : null))
+    .then((data) => {
+      if (!data || !Array.isArray(data.models) || !data.models.length) return;
+      modelVariant.replaceChildren(...data.models.map((model) => {
+        const option = document.createElement('option');
+        option.value = model.model_variant;
+        const name = LABELS[model.model_variant] || model.model_variant;
+        const kind = model.input_type === 'mel_windows' ? 'deep, log-mel' : 'MFCC';
+        const recall = typeof model.pathological_recall === 'number'
+          ? ` · CV recall ${model.pathological_recall.toFixed(2)}` : '';
+        const isDefault = model.model_variant === data.default_model_variant;
+        option.textContent = `${name} (${kind})${recall}${isDefault ? ' · default' : ''}`;
+        option.selected = isDefault;
+        return option;
+      }));
+    })
+    .catch(() => {});
+
   const formatSize = (bytes) => bytes < 1024 * 1024
     ? `${(bytes / 1024).toFixed(1)} KB`
     : `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
@@ -76,7 +101,9 @@
         approved: '<span class="audit-badge approved">Approved by Auditor</span>',
         rejected: '<span class="audit-badge rejected">Auditor rejected the draft: safe summary shown</span>',
       };
-      const auditBadge = auditBadges[auditStatus] || '';
+      const writer = data.details && data.details.explanation_writer;
+      const auditBadge = (auditBadges[auditStatus] || '')
+        + (writer ? ` <small>· written by ${escapeHtml(writer)}</small>` : '');
       const explanation = data.explanation
         ? `<br><br><strong>Explanation</strong>${auditBadge}<br>${escapeHtml(data.explanation)}`
         : `<br><br><strong>Explanation unavailable</strong><br>The LLM may be unconfigured or unreachable. The audio result is still available.`;

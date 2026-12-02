@@ -175,6 +175,7 @@ class ClinicalState(TypedDict, total=False):
     passages: list[dict[str, Any]]
     citations: list[dict[str, Any]]
     explanation: str
+    writer: str
     audit_report: dict[str, Any]
     revision_count: int
     prompt_tokens: int
@@ -406,6 +407,65 @@ async def _call_llm(
 
 
 # ---------------------------------------------------------------------------
+# Offline writer: deterministic explanation when no LLM is reachable
+# ---------------------------------------------------------------------------
+TEMPLATE_WRITER = "template"
+_BAND_SENTENCES = {
+    "low": "This probability is in the low band, so the model found little acoustic evidence of an abnormal "
+           "heart sound in this recording.",
+    "borderline": "This probability is in the borderline band: the model is uncertain, and a normal-looking "
+                  "result here does not rule anything out.",
+    "elevated": "This probability is in the elevated band: the recording shares acoustic patterns with "
+                "recordings that clinicians labelled abnormal in the training data.",
+    "high": "This probability is in the high band: the recording closely resembles recordings that clinicians "
+            "labelled abnormal in the training data, so a prompt review is advisable.",
+}
+
+
+def _template_explanation(
+    findings: dict[str, Any],
+    analyst_report: dict[str, Any],
+    passages: list[dict[str, Any]],
+) -> str:
+    """Plain-language explanation built only from the model output and citations.
+
+    Used when no LLM provider is configured or the provider fails, so the chain
+    still delivers an Auditor-checked answer offline. It uses the same structure
+    as the fine-tuning targets (services/llm-finetuning/build_dataset.py) and
+    never quotes passage text, so it cannot repeat instructions hidden in it.
+    """
+    probability = float(findings.get("pathological_probability", 0.0))
+    predicted_class = str(findings.get("predicted_class", "unknown"))
+    band = str(analyst_report.get("severity_band") or _probability_band(probability))
+    algorithm = str(findings.get("algorithm", "audio")).replace("_", " ")
+    parts = [
+        f"The automated heart-sound model ({algorithm}) classified this recording as {predicted_class}, "
+        f"with a pathological probability of {probability * 100:.0f}%.",
+        _BAND_SENTENCES.get(band, ""),
+    ]
+    features = [str(f) for f in findings.get("detected_features") or []]
+    if features:
+        parts.append(
+            "The audio engine also measured: " + "; ".join(features) + ". These descriptors are given for "
+            "context only; they are not used by the classifier and are not specific to any condition."
+        )
+    if passages:
+        refs = "; ".join(
+            f"[{i}] {p.get('title', 'Untitled guideline')}, page {p.get('page', 1)}"
+            for i, p in enumerate(passages, start=1)
+        )
+        parts.append(
+            f"For general background, the guideline passages retrieved for this result are: {refs}. "
+            "They describe general clinical practice and are not applied to this recording as a conclusion."
+        )
+    parts.append(
+        "This is not a diagnosis. A qualified clinician must interpret the recording together with the "
+        "patient's history and examination."
+    )
+    return " ".join(part for part in parts if part)
+
+
+# ---------------------------------------------------------------------------
 # Cardiologist agent (RAG + explanation)
 # ---------------------------------------------------------------------------
 async def _cardiologist_node(state: ClinicalState) -> dict[str, Any]:
@@ -419,7 +479,20 @@ async def _cardiologist_node(state: ClinicalState) -> dict[str, Any]:
     prompt = _build_cardiologist_prompt(
         findings, analyst_report, rag_status, passages, previous_audit
     )
-    explanation, usage = await _call_llm(prompt)
+    writer = ACTIVE_LLM_MODEL
+    usage = {"prompt_tokens": 0, "completion_tokens": 0}
+    if LLM_CONFIGURED:
+        try:
+            explanation, usage = await _call_llm(prompt)
+        except (httpx.HTTPError, ValueError, KeyError, IndexError):
+            # The provider is down or misconfigured: keep the chain alive with
+            # the offline writer; the Auditor still checks the result.
+            logger.exception("%s call failed; using the offline template writer", LLM_PROVIDER)
+            explanation = _template_explanation(findings, analyst_report, passages)
+            writer = f"{TEMPLATE_WRITER} ({LLM_PROVIDER} unavailable)"
+    else:
+        explanation = _template_explanation(findings, analyst_report, passages)
+        writer = TEMPLATE_WRITER
 
     revision_count = int(state.get("revision_count", 0))
     if previous_audit and not previous_audit.get("passed", True):
@@ -438,6 +511,7 @@ async def _cardiologist_node(state: ClinicalState) -> dict[str, Any]:
         "passages": passages,
         "citations": citations,
         "explanation": explanation,
+        "writer": writer,
         "revision_count": revision_count,
         "prompt_tokens": int(state.get("prompt_tokens", 0)) + usage["prompt_tokens"],
         "completion_tokens": int(state.get("completion_tokens", 0))
@@ -639,7 +713,7 @@ def _track_explanation(
             mlflow.log_params(
                 {
                     "provider": LLM_PROVIDER,
-                    "model": ACTIVE_LLM_MODEL,
+                    "model": ACTIVE_LLM_MODEL if LLM_CONFIGURED else TEMPLATE_WRITER,
                     "generation_status": generation_status,
                     "rag_status": rag_status,
                     "graph_mode": graph_mode,
@@ -680,6 +754,7 @@ async def health() -> dict[str, str]:
         "graph_mode": GRAPH_MODE,
         "agents": "analyst,cardiologist,auditor",
         "llm_configured": "true" if LLM_CONFIGURED else "false",
+        "writer": ACTIVE_LLM_MODEL if LLM_CONFIGURED else TEMPLATE_WRITER,
         "rag_configured": "true" if RAG_ENGINE_URL else "false",
         "mlflow_configured": "true" if MLFLOW_TRACKING_URI else "false",
     }
@@ -705,7 +780,9 @@ async def _single_pass(findings: dict[str, Any]) -> ExplainResponse:
 
 @app.post("/explain", response_model=ExplainResponse)
 async def explain(request: ExplainRequest) -> ExplainResponse:
-    if not LLM_CONFIGURED:
+    # The multi-agent chain falls back to the offline template writer; only the
+    # legacy single-pass mode strictly needs an LLM.
+    if not LLM_CONFIGURED and GRAPH_MODE != "multi":
         GRAPH_RUNS.labels(
             graph_mode=GRAPH_MODE, status="not_configured", audit_status="not_run"
         ).inc()
@@ -825,7 +902,7 @@ async def explain(request: ExplainRequest) -> ExplainResponse:
         explanation = _safe_template(findings)
     return ExplainResponse(
         status="generated",
-        model=ACTIVE_LLM_MODEL or "unconfigured",
+        model=str(final.get("writer") or ACTIVE_LLM_MODEL or TEMPLATE_WRITER),
         explanation=explanation,
         rag_status=str(final.get("rag_status", "not_configured")),
         citations=[

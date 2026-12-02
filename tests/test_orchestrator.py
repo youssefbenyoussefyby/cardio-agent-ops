@@ -142,12 +142,53 @@ def test_ollama_chat_uses_openai_compatible_local_endpoint(monkeypatch):
     assert requests[0][1]["headers"]["Authorization"] == "Bearer ollama"
 
 
-def test_explain_without_key_returns_503(monkeypatch):
-    """A missing key fails gracefully so the gateway can degrade cleanly."""
-    graph = _load_graph(monkeypatch, GROQ_API_KEY="")
+def test_explain_without_key_uses_offline_template_writer(monkeypatch):
+    """No LLM configured: the multi-agent chain still answers, written offline and audited."""
+    graph = _load_graph(monkeypatch, GROQ_API_KEY="", LLM_PROVIDER="groq", GRAPH_MODE="multi",
+                        RAG_ENGINE_URL="", MLFLOW_TRACKING_URI="")
+    client = TestClient(graph.app)
+    response = client.post("/explain", json=SAMPLE_REQUEST)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["model"] == "template"
+    assert data["audit_status"] == "approved"
+    assert "normal" in data["explanation"] and "not a diagnosis" in data["explanation"]
+
+
+def test_single_pass_without_key_returns_503(monkeypatch):
+    """The legacy single-pass mode has no offline writer and still fails cleanly."""
+    graph = _load_graph(monkeypatch, GROQ_API_KEY="", LLM_PROVIDER="groq", GRAPH_MODE="single",
+                        MLFLOW_TRACKING_URI="")
     client = TestClient(graph.app)
     response = client.post("/explain", json=SAMPLE_REQUEST)
     assert response.status_code == 503
+
+
+def test_provider_failure_falls_back_to_template_with_citations(monkeypatch):
+    """A failing provider does not break the chain; the template cites the passages."""
+    import httpx
+
+    graph = _load_graph(monkeypatch, GROQ_API_KEY="test-key", LLM_PROVIDER="groq", GRAPH_MODE="multi",
+                        MLFLOW_TRACKING_URI="")
+    passages = [{"text": "Echocardiography is recommended when a murmur is heard.",
+                 "title": "2021 ESC/EACTS valvular heart disease", "page": 12, "score": 0.61}]
+
+    async def _retrieve(findings):
+        return "retrieved", passages
+
+    async def _boom(prompt, **kwargs):
+        raise httpx.ConnectError("provider down")
+
+    monkeypatch.setattr(graph, "_retrieve_guidelines", _retrieve)
+    monkeypatch.setattr(graph, "_call_llm", _boom)
+    pathological = {"acoustic_result": {**SAMPLE_REQUEST["acoustic_result"], "predicted_class": "pathological",
+                                        "pathological_probability": 0.81, "confidence": 0.81,
+                                        "detected_features": ["estimated heart rate 96 bpm"]}}
+    data = TestClient(graph.app).post("/explain", json=pathological).json()
+    assert data["model"].startswith("template")
+    assert data["audit_status"] == "approved"
+    assert "81%" in data["explanation"] and "page 12" in data["explanation"]
+    assert data["citations"][0]["page"] == 12
 
 
 def test_explain_success_with_mocked_groq(monkeypatch):
