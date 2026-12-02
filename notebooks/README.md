@@ -13,6 +13,8 @@ The full validation/report notebook is optional when speed matters. Notebook 02 
 4. Open `03_baseline_models.ipynb`, upload the ZIP to `/content/cardio_feature_cache.zip`, and enter the same `TRAIN_FOLDER` and `TEST_FOLDER` choices in its configuration cell. No pair is preselected.
 5. Run the final cell for the Decision Tree, RBF SVM, Custom CNN, ResNet18, and Transformer-CNN baseline models. These results are marked exploratory until the PDF fold protocol is known.
 
+**`01_eda_data_wrangling.ipynb`** is the brief's EDA deliverable, committed **executed** on the local `data/dset/` copy: merge of the PhysioNet sets a–f and PASCAL, cleaning and harmonisation to 2 kHz, the fold-protocol and leakage checks, feature mining (MFCC effect sizes, PCA by label and source) and the explanation descriptors. Figures go to `docs/figures/eda/`. Re-run with `jupyter nbconvert --to notebook --execute --inplace notebooks/01_eda_data_wrangling.ipynb`.
+
 `01_dataset_validation.ipynb` remains available for a later comprehensive check and machine-readable report. Run it when you need a full missing/corrupt/duplicate/overlap audit; it is not required for the quick training path.
 
 The user-selected train/test pair is only for an initial exploratory baseline. It does not confirm official fold pairing, window size, validation protocol, or model-selection rules. Do not tune against the test data or present this run as the final evaluation.

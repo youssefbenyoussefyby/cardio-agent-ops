@@ -1,0 +1,43 @@
+{
+  "recordings": 3783,
+  "abnormal": 858,
+  "abnormal_rate": 0.2268,
+  "sources": {
+    "a": 409,
+    "b": 490,
+    "c": 31,
+    "d": 55,
+    "e": 2141,
+    "f": 113,
+    "pascal": 544
+  },
+  "native_sample_rates_hz": [
+    2000,
+    4000,
+    44100
+  ],
+  "median_duration_s": 18.9,
+  "shorter_than_2s": 57,
+  "union_of_train_folds_covers_test": 0.9555,
+  "never_in_a_test_fold": [
+    "normal/210_1308162935880_B",
+    "normal/b0453",
+    "normal/e01735",
+    "normal/e01877"
+  ],
+  "high_band_ratio_auc": {
+    "all": 0.546,
+    "a": 0.546,
+    "b": 0.487,
+    "c": 0.244,
+    "d": 0.765,
+    "e": 0.472,
+    "f": 0.569,
+    "pascal": 0.559
+  },
+  "pascal_patient_overlap_per_fold": [
+    61,
+    61,
+    71
+  ]
+}

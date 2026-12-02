@@ -30,14 +30,14 @@ All of this is fixable in 8 days. The dataset is complete, available, and has a 
 
 | # | Deliverable (Context.MD §6) | Status | Gap |
 |---|---|---|---|
-| 1 | EDA / data-wrangling notebook | 🔴 Not evidenced | `01_dataset_validation.ipynb`: **0 of 21 cells executed**. No plots or statistics committed. |
-| 2 | Audio engine: 5+ algorithms, MLflow, ONNX | 🟠 Partial, invalid | DT, SVM, CNN and ResNet exist, but each on a different input and sample count. 2 of 4 leak test data. The Transformer-CNN export fails. No MLflow runs. The served ONNX is missing. `benchmark.py` trains on **synthetic** heartbeats. |
-| 3 | LLM fine-tuning: dataset, QLoRA, MLflow, GGUF | 🟠 Script only | `train_qlora.py` is good. The dataset has **3 rows**. Never run. No GGUF export. |
-| 4 | Pytest suite | 🟢 Good | 69 tests in 11 files. |
-| 5 | GitHub Actions + coverage | 🔴 Broken | 3 failing jobs (§4.1). |
-| 6 | RAG: chunk/embed/index + vector DB | 🟠 No content | Code works. No ESC corpus, no gold set, no evaluation numbers. |
+| 1 | EDA / data-wrangling notebook | 🟢 `notebooks/01_eda_data_wrangling.ipynb`, executed (2026-12-02). Was: 🔴 Not evidenced | `01_dataset_validation.ipynb`: **0 of 21 cells executed**. No plots or statistics committed. |
+| 2 | Audio engine: 5+ algorithms, MLflow, ONNX | 🟡 In progress (2026-12-02): DT, SVM, CNN done on the valid protocol; ResNet18 and Transformer-CNN training. Was: 🟠 Partial, invalid | DT, SVM, CNN and ResNet exist, but each on a different input and sample count. 2 of 4 leak test data. The Transformer-CNN export fails. No MLflow runs. The served ONNX is missing. `benchmark.py` trains on **synthetic** heartbeats. |
+| 3 | LLM fine-tuning: dataset, QLoRA, MLflow, GGUF | 🟡 Dataset (450 cases) and Kaggle notebook done; T4 run pending. Was: 🟠 Script only | `train_qlora.py` is good. The dataset has **3 rows**. Never run. No GGUF export. |
+| 4 | Pytest suite | 🟢 Good: 139 tests now | 69 tests in 11 files. |
+| 5 | GitHub Actions + coverage | 🟢 Green on GitHub. Was: 🔴 Broken | 3 failing jobs (§4.1). |
+| 6 | RAG: chunk/embed/index + vector DB | 🟢 3 ESC guidelines indexed, 26-case gold set, page hit@4 0.923. Was: 🟠 No content | Code works. No ESC corpus, no gold set, no evaluation numbers. |
 | 7 | LangGraph agents + Pydantic | 🟢 Good | 2 safety bugs (§4.4). |
-| 8 | Docker + one-command compose | 🔴 Broken by default | Works only with `-f docker-compose.variant.yml`. |
+| 8 | Docker + one-command compose | 🟢 `docker compose up --build -d` all healthy. Was: 🔴 Broken by default | Works only with `-f docker-compose.variant.yml`. |
 | 9 | FastAPI `/analyze_pcg` | 🟢 Good | Minor hardening needed (§4.5). |
 | 10 | Technical report (benchmark, MLflow, coverage, RAG eval, architecture, VRAM) | 🔴 Missing | Architecture is documented. None of the numbers or screenshots exist. |
 
@@ -57,13 +57,13 @@ Source: `https://drive.google.com/drive/folders/1v6KxZqbZ5ti4km48jlRPy49zBkGc9JW
 | Fact | Value | Consequence |
 |---|---|---|
 | Layout | `train_kfold{1,2,3}/` and `test_kfold{1,2,3}/`, each with `normal/` and `abnormal/`. Every recording has a `.wav`, a `.data` (NumPy MFCC) and a `.png` (mel image). | Labels come from the folder name. |
-| Size | **3,779 recordings: 2,921 normal, 858 abnormal (22.7% abnormal)** | Imbalanced, so recall needs class weights plus a tuned threshold. |
+| Size | **3,783 recordings: 2,925 normal, 858 abnormal (22.7% abnormal)**; the three test folds hold 3,779 (4 normal recordings only appear in training folds) | Imbalanced, so recall needs class weights plus a tuned threshold. |
 | Per fold | train ≈ 2,405 (1,833 N + 572 A), test ≈ 1,260 (974 N + 286 A) | Enough data for every model, including the CNNs. |
 | Protocol | `train_kfoldK ∩ test_kfoldK = ∅`. `train_kfoldK ≈ test_kfoldJ ∪ test_kfoldL` (~1,200 files shared with each). The three test folds partition the data. | **Standard 3-fold CV.** Correct use: train on `train_kfoldK`, test on `test_kfoldK`, report mean ± std over K = 1..3. |
 | ⚠️ Leakage confirmed | The union of `train_kfold1..3` contains **~96% of every test file**. | Any model trained on the union and scored on test folds (the current SVM "notebook08" and ResNet18 "train 1+2+3 / test 1+2+3") reports **training-set scores**. Discard those numbers. |
 | Sources | PhysioNet/CinC 2016 sets a–f: **3,236** (e = 2,139, b = 489, a = 409, f = 113, d = 55, c = 31). PASCAL: **541**. | Exactly the two datasets the brief names. Set **e** is 57% of the data and mostly normal, so report recall per source to rule out a "which device" shortcut. |
-| Native sample rate | PASCAL WAVs: **4,000 Hz**. PhysioNet: **2,000 Hz**. | **No recording has content above 2 kHz.** Upsampling to 44.1 kHz only adds empty spectrum (§5.1). |
-| Patient overlap inside official folds | 60–70 PASCAL patients (same ID, different chest site `_A/_B/_D…`) appear in both train and test of the same fold. 29 patients have recordings under both labels. | Built-in mild leakage. Keep the official folds (they are the course protocol), but use **GroupKFold by patient** inside the training fold, and mention it in the report's limitations. |
+| Native sample rate | PhysioNet: **2,000 Hz**. PASCAL: **4,000 Hz** (461) and **44,100 Hz** (83, dataset A). The EDA notebook measures ~0.1% median energy above 1 kHz. | Resampling to 2 kHz (Nyquist 1 kHz) loses almost nothing; up-sampling to 44.1 kHz only adds empty spectrum (§5.1). |
+| Patient overlap inside official folds | 60–70 PASCAL patients (same ID, different chest site `_A/_B/_D…`) appear in both train and test of the same fold. 30 patient groups have recordings under both labels (EDA notebook §4). | Built-in mild leakage. Keep the official folds (they are the course protocol), but use **GroupKFold by patient** inside the training fold, and mention it in the report's limitations. |
 | `kfold{1,2,3}_report.txt` | pycm confusion matrices: 40 samples, accuracy 0.55, TPR 0.75 | A reference baseline. Show it in the report as "what we beat". |
 | Root `normal/`, `abnormal/` | 2,750 + 858 WAVs with `.npy` features: a deduplicated copy of the same recordings | Don't mix them with the fold folders. |
 
@@ -146,7 +146,7 @@ The legacy model shows that roughly 0.80 recall is reachable on this data.
 Each fix lists **file → change → how to verify**. Code is a reference implementation to adapt, not pseudo-code.
 
 ### M1. `services/audio-engine/src/preprocessor.py`: a single 2 kHz feature contract
-> **Status:** ✅ **Done (2026-12-02)**, with these differences from the sketch below: the contract is named `mfcc_mean_std_26_2k_v2`; MFCCs use `librosa.feature.mfcc(y=…, n_mels=64, fmin=20, fmax=1000)` (log-power with `ref=1.0`, not `ref=np.max`); `PREPROCESSING_CONTRACT` is exported for metadata. `mel_windows()` for the CNNs is **not built yet** (Day 4).
+> **Status:** ✅ **Done (2026-12-02)**, with these differences from the sketch below: the contract is named `mfcc_mean_std_26_2k_v2`; MFCCs use `librosa.feature.mfcc(y=…, n_mels=64, fmin=20, fmax=1000)` (log-power with `ref=1.0`, not `ref=np.max`); `PREPROCESSING_CONTRACT` is exported for metadata. `mel_windows()` for the CNNs is built too (contract `mel_64x126_2k_v2`: 2 s log-mel windows, 50% overlap).
 
 
 **Change:** replace the 44.1 kHz constants. Use one contract for training **and** serving, and bump the version so old artifacts are rejected.
@@ -201,7 +201,7 @@ def mel_windows(x):  # (n_windows, 1, 64, 126): 2 s windows, 1 s stride, zero-pa
 **Verify:** a script prints 3,779 unique sha1s, train ∩ test = ∅ per fold, and class counts that match §3. Notebook 01 reads this parquet for the EDA figures.
 
 ### M3. New `services/audio-engine/src/train_benchmark.py`: the valid protocol (replaces `benchmark.py`/`dataset.py`/`train.py`)
-> **Status:** ✅ **Done** for DT and SVM (`src/train_benchmark.py`, plus `--contract v1` control). Deep models are **not done yet** (Day 4).
+> **Status:** ✅ **Done** for DT and SVM (`src/train_benchmark.py`, plus `--contract v1` control). Deep models: `src/train_deep.py` on the same folds; CNN done, ResNet18 and Transformer-CNN training (see §8.5).
 
 ```python
 for k in (1, 2, 3):
@@ -238,7 +238,7 @@ def pick_threshold(y, p, min_recall=0.80):
 **Selection rule for the final model** (state it in the report): the highest **mean test recall over 3 folds** at its own OOF threshold, with ties (±0.02) broken by mean specificity. That is the brief's metric, with a guard against "predict everything abnormal".
 
 ### M5. `services/audio-engine/src/dl_models.py`: all three architectures in the repo, fixed
-> **Status:** ⏳ **Not started** (Day 4).
+> **Status:** ✅ **Done:** `dl_models.py` rewritten (CustomCNN, ResNet18 ImageNet transfer with a 1-channel stem, TransformerCNN with `MAX_TOKENS` 256), ONNX opset 17 with parity < 1e-3, 10 tests in `test_dl_models.py`. ResNet18 fine-tunes layer3, layer4 and fc only (full fine-tuning was ~8 min per epoch on CPU).
 
 - **CustomCNN:** keep the notebook architecture (3 conv blocks + BN + AdaptiveAvgPool + dropout 0.3). It accepts `(1, 64, 126)` unchanged thanks to the adaptive pool.
 - **ResNet18, real transfer learning:**
@@ -261,7 +261,7 @@ def pick_threshold(y, p, min_recall=0.80):
 **Verify:** tests build each model, run a forward pass on `(3,1,64,126)`, export it to a temp dir, and check ONNX Runtime parity.
 
 ### M6. `services/audio-engine/src/inference.py`: serve whichever model wins
-> **Status:** 🟡 **Partly done:** the contract-version refusal already existed and is now tested (including refusing sidecar-trained models). `mel_windows` serving and the explanation descriptors (`detected_features`) are **not done**. `image_variants/` is still copied by the overlay but not served.
+> **Status:** 🟡 **Partly done:** the contract-version refusal already existed and is now tested (including refusing sidecar-trained models). `mel_windows` serving (`input_type: mel_windows`) and the explanation descriptors (heart rate, high-band energy ratio, duration, signal quality as `detected_features`) are done, plus a start-up warm-up. `image_variants/` is still copied by the overlay but not served.
 
 - Add `input_type: "mel_windows"` next to `"mfcc_vector"`. For it, run `mel_windows(x)` through the session and return `p = softmax(logits)[:,1].mean()` (recording level, exactly as in training), then apply `meta["threshold"]`.
 - Load `image_variants/*/cardio_model.onnx` the same way as `variants/`, or delete that copy step from `docker-compose.variant.yml`.
@@ -295,7 +295,7 @@ models/
 - Register the winner as `cardio-pcg-classifier` with alias `champion`. `cardio_model.json` stores `mlflow_run_id`.
 
 ### M9. LLM fine-tuning (`services/llm-finetuning/`)
-> **Status:** ⏳ **Not started** (Day 6).
+> **Status:** 🟡 **Dataset, notebook, Modelfile and evaluator done;** the T4 run is the user's step (Kaggle). See `services/llm-finetuning/README.md`.
 
 1. **Dataset (`build_dataset.py`, new):** generate **300–500** examples from templates over what the system really produces: class × probability band (4) × detected descriptors × 0–2 retrieved ESC passages. Each target answer must pass the **Auditor's own checks** (`_audit_explanation`), which gives free label validation. Hand-review 50. Split 85/15 into `train.jsonl` and `val.jsonl`. No patient data.
 2. **Train (Colab T4, ~30 min):**
@@ -316,7 +316,7 @@ models/
 4. **Evaluate:** the Auditor pass rate on 50 held-out cases, base vs fine-tuned. This is a cheap, meaningful number for the report.
 
 ### M10. RAG (`services/rag-engine/`, orchestrator query)
-> **Status:** ⏳ **Not started** (Day 7).
+> **Status:** ✅ **Done:** manifest-driven ingestion with sha256 checks, a page-level boilerplate filter, a guideline-vocabulary query built from the descriptors, and a 26-case page-labelled gold set (§8.5).
 
 - **Corpus:** 2–3 freely downloadable ESC PDFs, for example the *2021 ESC/EACTS Guidelines for valvular heart disease*. Ingest them with `POST /documents`, passing `title`, `source_url` and `version`.
 - **Query fix (`graph.py::_retrieve_guidelines`):** build the query from the analyst report and the M6 descriptors, for example `"pathological heart sound, high probability, systolic murmur energy elevated, heart rate 96 bpm: indications for echocardiography in suspected valvular disease"`.
@@ -357,7 +357,7 @@ _UNSAFE_PATTERNS = [re.compile(p) for p in (
 - In `upload.js`, render an "Approved by Auditor" or "Rejected, safe summary shown" badge from `details.audit_status`.
 
 ### M13. Compose and CI (`docker-compose.yml`, `.github/workflows/mlops-ci-cd.yml`)
-> **Status:** ✅ **Done:** port 8005 everywhere; CI asserts `mfcc_mean_std_26_2k_v2` and reads `models/cardio_model_26.*`; `.python-version` added (CI already pins 3.11 via `PYTHON_VERSION`); rag-engine `start_period: 300s` added after the live run exposed the first-start timeout. The `Descion_tree` rename is **not done**. CI is verified locally only, **not on GitHub**: nothing has been pushed.
+> **Status:** ✅ **Done:** port 8005 everywhere; CI asserts `mfcc_mean_std_26_2k_v2` and reads `models/cardio_model_26.*`; `.python-version` added (CI already pins 3.11 via `PYTHON_VERSION`); rag-engine `start_period: 300s` added after the live run exposed the first-start timeout. The `Descion_tree` folder is now `models_variants/decision_tree_legacy`. Pushed; GitHub Actions is green (after the pip-audit upgrades in `d031055`).
 
 - Gateway port: go back to `"8000:8000"`, or change every `localhost:8000` in the workflow and docs to `8005`. One value everywhere.
 - `ml-contract` and `compose-smoke`: point them at `models/cardio_model.onnx` (M7) and assert `feature_contract_version == "pcg_2k_v2"`.
@@ -366,7 +366,7 @@ _UNSAFE_PATTERNS = [re.compile(p) for p in (
 - **Verify:** push and confirm all 5 jobs are green. Screenshot the run for the report.
 
 ### M14. Tests to add (`tests/`)
-> **Status:** 🟡 **Mostly done:** `test_protocol.py`, `test_train_benchmark.py` (end to end on synthetic WAVs), `test_fetch_dataset.py`, audio contract tests, safety and gateway tests, and the deployed-model contract test. `test_dl_models.py` is **not done** (Day 4).
+> **Status:** 🟡 **Mostly done:** `test_protocol.py`, `test_train_benchmark.py` (end to end on synthetic WAVs), `test_fetch_dataset.py`, audio contract tests, safety and gateway tests, and the deployed-model contract test. `test_dl_models.py`, the RAG ingest/evaluation tests and the LLM dataset/conformance tests are done too: 139 tests.
 
 | Test | Asserts |
 |---|---|
@@ -457,5 +457,16 @@ Protocol: per fold, grid search + OOF threshold (recall ≥ 0.80) inside `train_
 3. 2 kHz is more uniform across recording sources. Sets **e** and **f** at 0.96–1.00 recall under both contracts may indicate a device shortcut. Report it as a limitation and test it in the deep-model phase (for example, leave-one-source-out).
 4. The deployed model was refit on all recordings, so live predictions on dataset files are not evidence of accuracy. The table above is.
 
-### 8.4 Remaining from the plan
-Day 4 (CNN / ResNet18-TL / Transformer-CNN on the same folds), Day 6 (LLM QLoRA → GGUF → Ollama), Day 7 (RAG corpus + gold-set evaluation), Day 8 (report). Also the M6 descriptors (`detected_features` is still empty, so RAG queries stay generic) and the audio-engine warm-up.
+### 8.4 Phase 1 leftovers
+All closed: the M6 descriptors feed `detected_features` and the RAG query, and the audio engine warms up at start-up.
+
+### 8.5 Phase 2 (2026-12-02)
+| Step | State | Evidence |
+|---|---|---|
+| Deep audio models (CPU) | CNN 3/3 folds: test recall 0.853 / 0.790 / 0.731, AUC ≈ 0.90. ResNet18 and Transformer-CNN running | `models/deep_runs/*.json`, MLflow `audio-benchmark` (per-epoch loss curves) |
+| 5-model selection | after training: `python tools/merge_benchmark.py` | `models/benchmark_report.json` → `tables_markdown.benchmark_5` |
+| RAG corpus + evaluation | 3 ESC PDFs (2021 VHD, 2021 HF, 2023 endocarditis), 1,498 chunks after the boilerplate filter. Page hit@4 0.615 → 0.923, page MRR 0.474 → 0.718 | `models/rag_eval.json`, MLflow `cardio-rag-evaluation`, `services/rag-engine/eval/` |
+| LLM dataset | 340 / 60 / 50 cases, production prompt, real passages, every target Auditor-approved | `services/llm-finetuning/dataset/manifest.json` |
+| QLoRA Qwen2.5-7B on a Kaggle T4 → GGUF Q4_K_M | notebook ready; run pending | `notebooks/13_qlora_qwen7b_kaggle.ipynb` |
+| Ollama serving + LLM evaluation | `models/llm/Modelfile`, `evaluate_llm.py`; waiting for the GGUF | `models/llm_eval.json` (after the run) |
+| Technical report | in progress | `docs/REPORT.md` |
