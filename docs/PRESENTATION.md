@@ -232,11 +232,25 @@ exactly the features the model was trained on.
   seed 42, `test_folds_used_for_tuning: false`, and the ONNX sha256.
 - **`models/benchmark_report.json`:** all models; `selection.select_winner` applies the recall rule.
 
-**How to show it** (about 2 minutes):
-1. Open `train_deep.py` at the training loop: weighted loss, early stopping, `pick_threshold`.
-2. Switch to MLflow and open the `custom_cnn-fold1-mel` run, metric `val_roc_auc`. The curve rises, then early
-   stopping keeps the best epoch.
-3. Open `models/variants/custom_cnn/cardio_model.json` and point at `training.test_folds_used_for_tuning: false`.
+**How to show it** (about 3 minutes). Open Jupyter Lab before the talk (`jupyter lab notebooks/` from the
+training env). The notebooks are committed **executed**, so scroll through them; don't re-run them live.
+1. **`20_train_classical_models.ipynb`:** the source of `fit_with_oof_threshold`, then the SVM grid-search
+   heatmap, the threshold curve (recall/specificity vs threshold with the 0.80 line) and the fold-1 confusion
+   matrices. End on §5: the notebook reproduces the committed benchmark numbers, which shows the training is
+   reproducible.
+2. **`21_train_deep_models.ipynb`:** the mel windows, the architectures table, the training loop's source, the
+   3-epoch smoke run, then **the 2×3 grid of loss curves** with each best epoch marked.
+3. **`22_benchmark_selection_serving.ipynb`:** the benchmark chart (bars plus per-fold dots), the per-source
+   heatmap, `select_winner` returning `svm_rbf`, the same runs read back from MLflow, and the 4 served models
+   run by `AudioEngine` on the demo recordings.
+4. Switch to MLflow (tab 3) and show that the same `custom_cnn-fold1-mel` curve is there.
+
+If they ask for code: every notebook imports `services/audio-engine/src/`. Click from a function name in
+the notebook into `train_benchmark.py` / `train_deep.py` in VS Code.
+
+Notebooks `02`–`12` are earlier Colab exploration that was never executed. Don't open them. If asked: "we
+explored in notebooks, then moved training into versioned, tested scripts. The notebooks you see now call
+those scripts."
 
 **Likely questions:**
 - **Why not train in notebooks?** Scripts are versioned, tested in CI, resumable, and write the contract into the
