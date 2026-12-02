@@ -225,12 +225,12 @@ __marimo__/
 # Small, runnable exploratory artifacts used by the local SVM/Decision Tree selector.
 !/models_variants/
 /models_variants/*
-!/models_variants/Descion_tree/
-/models_variants/Descion_tree/*
-!/models_variants/Descion_tree/cardio_decision_tree_pipeline.joblib
-!/models_variants/Descion_tree/cardio_decision_tree_metadata.json
-!/models_variants/Descion_tree/cardio_model_26.onnx
-!/models_variants/Descion_tree/cardio_model_26.json
+!/models_variants/decision_tree_legacy/
+/models_variants/decision_tree_legacy/*
+!/models_variants/decision_tree_legacy/cardio_decision_tree_pipeline.joblib
+!/models_variants/decision_tree_legacy/cardio_decision_tree_metadata.json
+!/models_variants/decision_tree_legacy/cardio_model_26.onnx
+!/models_variants/decision_tree_legacy/cardio_model_26.json
 !/models_variants/cardioagent_notebook08_output/
 /models_variants/cardioagent_notebook08_output/*
 !/models_variants/cardioagent_notebook08_output/cardio_model_26.onnx
@@ -267,3 +267,6 @@ services/audio-engine/models_synthetic/
 data/dset/
 # Local MLflow file store (training runs); share via the MLflow server instead
 mlruns/
+
+# ESC guideline PDFs are copyrighted: only the manifest is versioned.
+/guidelines/*.pdf

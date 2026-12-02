@@ -7,61 +7,16 @@ folds.csv -> WAV features (cached) -> per-fold grouped search + OOF threshold
 
 from __future__ import annotations
 
-import csv
-import io
 import json
 import sys
 
 import numpy as np
 import pytest
-import soundfile as sf
 from src import train_benchmark
 from src.inference import AudioEngine
 from src.preprocessor import FEATURE_CONTRACT_VERSION
 
-N_RECORDINGS = 60  # 20 abnormal; each official-style train fold keeps >= 5 per class
-
-
-def _pcg(abnormal: bool, rng: np.random.Generator, sr: int = 2_000, seconds: float = 3.0) -> np.ndarray:
-    """S1/S2-like bursts; abnormal recordings get a systolic noise murmur."""
-    t = np.arange(int(sr * seconds)) / sr
-    x = np.zeros_like(t)
-    for beat in np.arange(0.2, seconds - 0.4, 0.8):
-        x += np.exp(-((t - beat) ** 2) / (2 * 0.02**2)) * np.sin(2 * np.pi * 60 * t)
-        x += 0.6 * np.exp(-((t - beat - 0.3) ** 2) / (2 * 0.015**2)) * np.sin(2 * np.pi * 90 * t)
-        if abnormal:
-            window = (t > beat + 0.05) & (t < beat + 0.28)
-            x[window] += rng.normal(0, 0.35, window.sum()) * np.sin(2 * np.pi * 180 * t[window])
-    x += rng.normal(0, 0.01, len(t))
-    return (x / np.max(np.abs(x)) * 0.5).astype(np.float32)
-
-
-@pytest.fixture()
-def tiny_dataset(tmp_path):
-    rng = np.random.default_rng(7)
-    rows = []
-    per_class_seen = {"normal": 0, "abnormal": 0}
-    for i in range(N_RECORDINGS):
-        abnormal = i % 3 == 0
-        cls = "abnormal" if abnormal else "normal"
-        name = f"a{i:04d}"
-        # Stratified: deal each class round-robin over the three test folds.
-        test_fold = 1 + per_class_seen[cls] % 3
-        per_class_seen[cls] += 1
-        folder = tmp_path / "wav" / cls
-        folder.mkdir(parents=True, exist_ok=True)
-        buffer = io.BytesIO()
-        sf.write(buffer, _pcg(abnormal, rng), 2_000, format="WAV", subtype="PCM_16")
-        (folder / f"{name}.wav").write_bytes(buffer.getvalue())
-        for k in (1, 2, 3):
-            rows.append({"name": name, "class": cls, "label": int(abnormal), "source": "a",
-                         "patient_group": name, "fold": k,
-                         "split": "test" if k == test_fold else "train"})
-    with (tmp_path / "folds.csv").open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-    return tmp_path
+N_RECORDINGS = 60  # size of the shared ``tiny_dataset`` fixture (tests/conftest.py)
 
 
 def test_trainer_benchmarks_selects_exports_and_serves(tiny_dataset, tmp_path, monkeypatch, capsys):

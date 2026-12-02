@@ -235,6 +235,25 @@ async def _analyst_node(state: ClinicalState) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Shared helpers: guideline retrieval, prompting, LLM transport
 # ---------------------------------------------------------------------------
+def _guideline_query(findings: dict[str, Any]) -> str:
+    """Retrieval query in guideline vocabulary, built only from the model output.
+
+    Guidelines do not talk about "model classes"; they talk about murmurs,
+    valvular disease, heart rate and when to refer for echocardiography, so the
+    query is phrased that way. Descriptor phrases come from the audio engine.
+    """
+    probability = float(findings.get("pathological_probability", 0.0))
+    band = _probability_band(probability)
+    features = "; ".join(str(f) for f in findings.get("detected_features") or [])
+    if str(findings.get("predicted_class")) == "pathological":
+        focus = (f"abnormal heart sound with {band} probability of pathology, possible heart murmur: "
+                 "evaluation of suspected valvular heart disease and indications for echocardiography")
+    else:
+        focus = (f"heart sound classified normal ({band} probability of pathology): "
+                 "when a murmur or symptoms still warrant clinical evaluation or echocardiography")
+    return f"{focus}. Acoustic findings: {features or 'none reported'}."
+
+
 async def _retrieve_guidelines(
     findings: dict[str, Any],
 ) -> tuple[str, list[dict[str, Any]]]:
@@ -242,11 +261,7 @@ async def _retrieve_guidelines(
         RAG_STATUS.labels(status="not_configured").inc()
         return "not_configured", []
 
-    query = (
-        "Heart sound clinical guideline context. "
-        f"Model class: {findings['predicted_class']}. "
-        f"Detected acoustic features: {', '.join(findings['detected_features']) or 'none'}."
-    )
+    query = _guideline_query(findings)
     try:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(30.0, connect=5.0)

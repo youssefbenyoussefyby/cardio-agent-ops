@@ -22,7 +22,7 @@ from sklearn.tree import DecisionTreeClassifier
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VARIANT_DIR = ROOT / "models_variants" / "Descion_tree"
+VARIANT_DIR = ROOT / "models_variants" / "decision_tree_legacy"
 MODEL_SOURCE = VARIANT_DIR / "cardio_decision_tree_pipeline.joblib"
 METADATA_SOURCE = VARIANT_DIR / "cardio_decision_tree_metadata.json"
 ONNX_PATH = VARIANT_DIR / "cardio_model_26.onnx"

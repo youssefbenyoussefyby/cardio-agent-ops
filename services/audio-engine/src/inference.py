@@ -1,4 +1,13 @@
-"""ONNX Runtime inference for the canonical 26-feature model."""
+"""ONNX Runtime inference for the PCG classifiers.
+
+Two input contracts are served, each declared in the model's metadata:
+
+* ``mfcc_vector`` (``mfcc_mean_std_26_2k_v2``): one 26-value vector per recording
+  (Decision Tree, SVM);
+* ``mel_windows`` (``mel_64x126_2k_v2``): 2 s log-mel windows; the recording
+  probability is the mean of the window probabilities (CNN, ResNet18,
+  Transformer-CNN).
+"""
 
 from __future__ import annotations
 
@@ -15,12 +24,19 @@ import numpy as np
 from src.preprocessor import (
     FEATURE_CONTRACT_VERSION,
     FEATURE_NAMES,
+    MEL_CONTRACT_VERSION,
+    MEL_WINDOW_SHAPE,
     N_FEATURES,
     TARGET_SR,
     WINDOW_SECONDS,
     FeatureContractError,
+    mel_windows,
     prepare_signal,
 )
+
+INPUT_CONTRACTS = {"mfcc_vector": FEATURE_CONTRACT_VERSION, "mel_windows": MEL_CONTRACT_VERSION}
+# Variant folders hold cardio_model.* (any input type) or the older cardio_model_26.* name.
+MODEL_FILE_STEMS = ("cardio_model", "cardio_model_26")
 
 MODEL_DIR = Path(os.getenv("MODEL_DIR", Path(__file__).resolve().parent.parent / "models"))
 MODEL_PATH = Path(os.getenv("MODEL_PATH", MODEL_DIR / "cardio_model_26.onnx"))
@@ -102,8 +118,10 @@ class AudioEngine:
             return
         for variant_dir in sorted(path for path in MODEL_VARIANTS_DIR.iterdir() if path.is_dir()):
             variant = variant_dir.name
-            model_path = variant_dir / "cardio_model_26.onnx"
-            meta_path = variant_dir / "cardio_model_26.json"
+            stem = next((s for s in MODEL_FILE_STEMS if (variant_dir / f"{s}.onnx").is_file()),
+                        MODEL_FILE_STEMS[-1])
+            model_path = variant_dir / f"{stem}.onnx"
+            meta_path = variant_dir / f"{stem}.json"
             if not model_path.is_file() or not meta_path.is_file():
                 logger.warning("Skipping incomplete model variant %s", variant)
                 continue
@@ -129,19 +147,23 @@ class AudioEngine:
                 f"Model metadata is required beside the ONNX file: {self.meta_path}"
             )
         self.meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
-        if self.meta.get("feature_contract_version") != FEATURE_CONTRACT_VERSION:
+        input_type = self.meta.get("input_type")
+        if input_type not in INPUT_CONTRACTS:
             raise FeatureContractError(
-                "The configured model is not marked for the canonical 26-feature contract; "
+                f"Model input_type must be one of {sorted(INPUT_CONTRACTS)}, got {input_type!r}"
+            )
+        if self.meta.get("feature_contract_version") != INPUT_CONTRACTS[input_type]:
+            raise FeatureContractError(
+                f"The configured model is not marked for the {INPUT_CONTRACTS[input_type]} contract; "
                 "legacy models must not be served by this Audio Engine."
             )
-        if self.meta.get("input_type") != "mfcc_vector":
-            raise FeatureContractError("Canonical model input_type must be 'mfcc_vector'")
-        if self.meta.get("n_features") != N_FEATURES:
-            raise FeatureContractError(
-                f"Canonical model metadata must declare n_features={N_FEATURES}"
-            )
-        if self.meta.get("feature_names") != list(FEATURE_NAMES):
-            raise FeatureContractError("Model metadata feature_names do not match the canonical order")
+        if input_type == "mfcc_vector":
+            if self.meta.get("n_features") != N_FEATURES:
+                raise FeatureContractError(
+                    f"Canonical model metadata must declare n_features={N_FEATURES}"
+                )
+            if self.meta.get("feature_names") != list(FEATURE_NAMES):
+                raise FeatureContractError("Model metadata feature_names do not match the canonical order")
         if len(self.meta.get("class_names", [])) != 2:
             raise ValueError("Model metadata must define exactly two class_names in output-index order")
 
@@ -170,7 +192,13 @@ class AudioEngine:
         if len(inputs) != 1:
             raise FeatureContractError(f"Canonical ONNX must have one input, got {len(inputs)}")
         model_input = inputs[0]
-        if model_input.name != "mfcc_vector" or model_input.shape != [None, N_FEATURES]:
+        if input_type == "mel_windows":
+            if model_input.name != "mel_window" or list(model_input.shape[1:]) != list(MEL_WINDOW_SHAPE):
+                raise FeatureContractError(
+                    f"Window ONNX input must be mel_window [n, {', '.join(map(str, MEL_WINDOW_SHAPE))}], "
+                    f"got {model_input.name} {model_input.shape}"
+                )
+        elif model_input.name != "mfcc_vector" or model_input.shape != [None, N_FEATURES]:
             raise FeatureContractError(
                 f"Canonical ONNX input must be mfcc_vector [None, {N_FEATURES}], "
                 f"got {model_input.name} {model_input.shape}"
@@ -195,9 +223,14 @@ class AudioEngine:
         prepared = prepare_signal(payload)
         meta = selected["meta"]
         class_names = meta.get("class_names", ["normal", "pathological"])
-        predicted, pathological_probability, confidence = self._infer(
-            prepared, selected["session"], meta
-        )
+        if meta.get("input_type") == "mel_windows":
+            predicted, pathological_probability, confidence = self._infer_windows(
+                prepared, selected["session"], meta
+            )
+        else:
+            predicted, pathological_probability, confidence = self._infer(
+                prepared, selected["session"], meta
+            )
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         return {
             "predicted_class": class_names[int(predicted)],
@@ -260,6 +293,22 @@ class AudioEngine:
             pathological_probability if predicted == 1 else 1.0 - pathological_probability
         )
         return predicted, pathological_probability, confidence
+
+    @staticmethod
+    def _infer_windows(
+        prepared: dict[str, Any], session: Any, meta: dict[str, Any]
+    ) -> tuple[int, float, float]:
+        """Score every 2 s window; the recording probability is their mean."""
+        windows = mel_windows(prepared["signal"])
+        if not np.isfinite(windows).all():
+            raise FeatureContractError("Mel windows contain NaN or infinite values")
+        logits = np.asarray(session.run(None, {session.get_inputs()[0].name: windows})[0], dtype=np.float64)
+        if logits.ndim != 2 or logits.shape != (len(windows), 2):
+            raise FeatureContractError(f"Window model must return (n, 2) logits, got {logits.shape}")
+        exp = np.exp(logits - logits.max(axis=1, keepdims=True))
+        p = float(np.clip((exp[:, 1] / exp.sum(axis=1)).mean(), 0.0, 1.0))
+        predicted = int(p >= float(meta.get("threshold", 0.5)))
+        return predicted, p, p if predicted == 1 else 1.0 - p
 
     def _probabilities(
         self, outputs: list[Any], output_type: str, session: Any | None = None

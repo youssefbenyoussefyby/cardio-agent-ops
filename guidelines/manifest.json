@@ -1,0 +1,26 @@
+{
+  "note": "ESC guideline PDFs are copyrighted and not committed. Download each PDF in a browser from its DOI page (free to read), save it under guidelines/ with the given file name, then run: python services/rag-engine/src/ingest.py --base-url http://127.0.0.1:8003 --manifest guidelines/manifest.json --record-sha256",
+  "documents": [
+    {
+      "file": "esc_2021_valvular_heart_disease.pdf",
+      "title": "2021 ESC/EACTS Guidelines for the management of valvular heart disease",
+      "source_url": "https://doi.org/10.1093/eurheartj/ehab395",
+      "version": "2021",
+      "sha256": null
+    },
+    {
+      "file": "esc_2021_heart_failure.pdf",
+      "title": "2021 ESC Guidelines for the diagnosis and treatment of acute and chronic heart failure",
+      "source_url": "https://doi.org/10.1093/eurheartj/ehab368",
+      "version": "2021",
+      "sha256": null
+    },
+    {
+      "file": "esc_2023_endocarditis.pdf",
+      "title": "2023 ESC Guidelines for the management of endocarditis",
+      "source_url": "https://doi.org/10.1093/eurheartj/ehad193",
+      "version": "2023",
+      "sha256": null
+    }
+  ]
+}

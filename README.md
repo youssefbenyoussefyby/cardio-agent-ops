@@ -332,7 +332,7 @@ There are **9 test files** (`66` collected tests in total; configured via `pytes
 
 ## Model Replacement
 
-Because `models/cardio_model_26.onnx` and `models/cardio_model_26.json` (plus `models/variants/`) are mounted at runtime (`./models:/app/models:ro`) instead of baked into Docker images, you can upgrade or roll back the classifier without rebuilding service images. You can also test alternative models side-by-side using [`docker-compose.variant.yml`](docker-compose.variant.yml).
+Because `models/cardio_model_26.onnx` and `models/cardio_model_26.json` (plus `models/variants/`) are mounted at runtime (`./models:/app/models:ro`) instead of baked into Docker images, you can upgrade or roll back the classifier without rebuilding service images. Every model under `models/variants/` is loaded too and can be chosen per request in the upload UI.
 
 See **[MODEL_REPLACEMENT_GUIDE.md](MODEL_REPLACEMENT_GUIDE.md)** for the full replacement, SHA-256 verification, metadata schema, rollback, and CI contract workflow.
 
@@ -450,7 +450,6 @@ cardio/
 ├── TESTING_GUIDE.md
 ├── docker-compose.yml
 ├── docker-compose.model.yml
-├── docker-compose.variant.yml
 ├── docs/                                # Architecture, data, experiments, and operations guides
 ├── main.py
 ├── pytest.ini

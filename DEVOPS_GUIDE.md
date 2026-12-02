@@ -47,15 +47,13 @@ docker compose ps
 
 Compose builds the API gateway, audio engine, RAG engine, and orchestrator; starts Qdrant and MLflow; and serves the mounted `./models` ONNX. FastEmbed's model weights are downloaded on the first PDF ingestion and cached in a named Docker volume. The LLM is the Groq cloud API, so no local LLM server is started. Service-name DNS (`audio-engine`, `rag-engine`, `agent-orchestrator`, `vector-db`, `mlflow-server`) works within the Compose network; the orchestrator reaches Groq over the public internet.
 
-To serve a different model, point the mount at another folder. `docker-compose.model.yml` is equivalent to the default mount; `docker-compose.variant.yml` serves a published variant:
+Every folder under `models/variants/<name>/` that holds a `cardio_model.{onnx,json}` (deep models) or `cardio_model_26.{onnx,json}` (DT/SVM) pair is loaded as a selectable variant; `models/cardio_model_26.*` is the default. To serve a different set of models, point the mount at another folder; `docker-compose.model.yml` is equivalent to the default mount:
 
 ```powershell
-# published variant (produced by ML/publish_model.py)
-$env:MODEL_VARIANT="tp4_tree_d4_l8"
-docker compose -f docker-compose.yml -f docker-compose.variant.yml up --build -d
+docker compose -f docker-compose.yml -f docker-compose.model.yml up --build -d
 ```
 
-Both mount `/app/models`, so use **one** of them, not both. To promote a benchmark winner into the default slot instead:
+To promote a benchmark winner into the default slot instead:
 
 ```powershell
 cd ML

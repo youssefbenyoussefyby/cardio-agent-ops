@@ -293,12 +293,6 @@ cd ML
 python promote.py --run-id <winner-run-id> --apply
 ```
 
-or mount a published variant:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.variant.yml up -d
-```
-
 Verify `GET /model` reflects your metadata, and confirm the preprocessing in
 §2 matches what the model was trained on. A mismatched model loads happily and
 returns confident nonsense.

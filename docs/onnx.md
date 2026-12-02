@@ -10,20 +10,9 @@ Notebook 08 invokes this script; Notebook 12 checks candidate graph/metadata wit
 
 ## Exploratory SVM / Decision Tree comparison (legacy v1 variants)
 
-> The plain `docker compose up` stack now loads `models/variants/{svm_rbf,decision_tree}` directly. The overlay below serves the older v1 artifacts and only works with a v1 audio engine.
+The plain `docker compose up` stack loads every model under `models/variants/` (`svm_rbf`, `decision_tree`, and the deep models once exported) next to the default `models/cardio_model_26.*`. The upload screen's **Audio model** selector chooses which one handles each WAV; `/models` lists the variants and `/models/{variant}` reports one model's metadata. The Redis cache key includes the selected model hash, so predictions are not shared across variants.
 
-The upload UI can compare two 26-feature candidates: `svm_rbf` and `decision_tree`. The Decision Tree source metadata confirms 13 MFCC means plus 13 standard deviations (`ddof=0`), but does not record all training-time audio preprocessing settings; its metadata preserves that limitation. Both variants remain exploratory and neither is promoted as the official model by this selector.
-
-The Decision Tree ONNX is generated with `python tools/export_decision_tree_variant.py`. This writes `models_variants/Descion_tree/cardio_model_26.onnx` and its SHA-256-bound JSON metadata, while retaining the source `.joblib` and metadata.
-
-For local Compose, set the SVM folder and start the stack with the variant overlay:
-
-```powershell
-$env:SVM_MODEL_VARIANT="cardioagent_notebook08_output"
-docker compose -f docker-compose.yml -f docker-compose.variant.yml up --build -d
-```
-
-The one-shot loader copies both ONNX/JSON pairs into the named `cardio_model_artifacts` volume. Audio Engine mounts that volume read-only and loads both at startup. The upload screen's **Audio model** selector chooses which candidate handles each WAV. `/models` lists available variants and `/models/{variant}` reports the selected candidate metadata. The default remains `svm_rbf`; the Redis cache key includes the selected model hash, so predictions are not shared across variants.
+The former `docker-compose.variant.yml` overlay served the v1 (44.1 kHz) artifacts in `models_variants/`, which the v2 audio engine refuses, so it was removed. Those artifacts are kept for the record only; `tools/export_decision_tree_variant.py` still rebuilds `models_variants/decision_tree_legacy/cardio_model_26.onnx` from its `.joblib`.
 
 ## CNN image artifacts
 

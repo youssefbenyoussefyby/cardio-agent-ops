@@ -10,6 +10,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile, status
 from src.inference import AudioEngine, MODEL_DIR, model_version_digest
 from src.preprocessor import (
     FEATURE_NAMES,
+    MEL_CONTRACT,
     PREPROCESSING_CONTRACT,
     WINDOW_SECONDS,
 )
@@ -50,6 +51,32 @@ engine = AudioEngine()
 publish_model_info({**engine.meta, "model_path": str(engine.model_path)})
 
 
+def warm_up(target: AudioEngine) -> float:
+    """Run every loaded model once on a synthetic 3 s recording.
+
+    librosa's numba kernels compile on first use (~40 s in the container), so
+    without this the first real request pays that cost. The import blocks until
+    it finishes, so /health only answers once the engine is fast.
+    """
+    import io
+
+    import numpy as np
+    import soundfile as sf
+
+    started = time.perf_counter()
+    t = np.arange(6_000) / 2_000
+    signal = (0.5 * np.sin(2 * np.pi * 60 * t) * (np.sin(2 * np.pi * 1.2 * t) > 0.9)).astype(np.float32)
+    buffer = io.BytesIO()
+    sf.write(buffer, signal, 2_000, format="WAV", subtype="PCM_16")
+    for variant in list(target.models):
+        target.analyze_wav(buffer.getvalue(), model_variant=variant)
+    return time.perf_counter() - started
+
+
+if engine.loaded and os.getenv("AUDIO_ENGINE_WARMUP", "1") == "1":
+    logger.info("Warm-up finished in %.1fs (%d model(s))", warm_up(engine), len(engine.models))
+
+
 @app.get("/health", response_model=HealthResponse)
 async def health_check() -> HealthResponse:
     if not engine.loaded:
@@ -81,13 +108,16 @@ def build_model_info(model_variant: str) -> ModelInfoResponse:
         pipeline_digest.update(source.name.encode("utf-8"))
         pipeline_digest.update(source.read_bytes())
     # Single source of truth: the contract the preprocessor actually applies.
-    preprocessing = {
-        **PREPROCESSING_CONTRACT,
-        "window_seconds": WINDOW_SECONDS,
-        "mono": True,
-        "feature_names": list(FEATURE_NAMES),
-        "pipeline_code_sha256": pipeline_digest.hexdigest(),
-    }
+    if meta.get("input_type") == "mel_windows":
+        preprocessing = {**MEL_CONTRACT, "mono": True, "pipeline_code_sha256": pipeline_digest.hexdigest()}
+    else:
+        preprocessing = {
+            **PREPROCESSING_CONTRACT,
+            "window_seconds": WINDOW_SECONDS,
+            "mono": True,
+            "feature_names": list(FEATURE_NAMES),
+            "pipeline_code_sha256": pipeline_digest.hexdigest(),
+        }
     return ModelInfoResponse(
         model_variant=model_variant,
         algorithm=str(meta.get("algorithm", "unknown")),

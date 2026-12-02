@@ -61,6 +61,39 @@ FEATURE_NAMES = tuple(
     + [f"mfcc_{index}_std" for index in range(1, N_MFCC + 1)]
 )
 
+# Contract for the deep models (CNN / ResNet / Transformer-CNN). Same signal
+# conditioning (steps 1-4) and the same mel filterbank as the MFCC contract,
+# then fixed 2 s windows of the log-mel spectrogram:
+#   * power mel (n_fft 256, hop 32, 64 bands, 20-1000 Hz) -> dB (ref 1.0, floor -100 dB)
+#   * 126-frame windows (2.0 s at hop 32) taken every 63 frames (50% overlap)
+#     from the whole recording; a recording shorter than 2 s is zero-padded
+#   * each window standardised to zero mean / unit std (gain and device offset invariant)
+# The model scores every window; the recording probability is the mean of the
+# window probabilities, compared to the model's tuned threshold.
+MEL_CONTRACT_VERSION = "mel_64x126_2k_v2"
+MEL_WINDOW_FRAMES = 126
+MEL_WINDOW_STEP = 63
+MEL_DB_FLOOR = -100.0
+MEL_WINDOW_SHAPE = (1, N_MELS, MEL_WINDOW_FRAMES)
+MEL_CONTRACT: dict[str, Any] = {
+    "feature_contract_version": MEL_CONTRACT_VERSION,
+    "target_sample_rate_hz": TARGET_SR,
+    "bandpass_hz": list(BANDPASS_HZ),
+    "bandpass_order": BANDPASS_ORDER,
+    "peak_normalization": PEAK_NORMALIZATION,
+    "n_mels": N_MELS,
+    "n_fft": N_FFT,
+    "hop_length": HOP_LENGTH,
+    "fmin_hz": FMIN_HZ,
+    "fmax_hz": FMAX_HZ,
+    "db_reference": 1.0,
+    "db_floor": MEL_DB_FLOOR,
+    "window_frames": MEL_WINDOW_FRAMES,
+    "window_step_frames": MEL_WINDOW_STEP,
+    "window_normalization": "per-window zero mean, unit std",
+    "aggregation": "mean of window pathological probabilities",
+}
+
 # Kept only for the legacy synthetic benchmark and spectrogram utilities. These
 # are not used by prepare_signal() or by the canonical model vector.
 LEGACY_SYNTHETIC_WINDOW_SECONDS = 2.0
@@ -292,19 +325,123 @@ def condition_signal(raw_mono: np.ndarray, orig_sr: int) -> np.ndarray:
     return normalize_signal(signal) if PEAK_NORMALIZATION else signal
 
 
+def log_mel_spectrogram(signal: np.ndarray) -> np.ndarray:
+    """(64, frames) dB mel power of a conditioned 2 kHz signal (mel contract)."""
+    import librosa
+
+    values = np.asarray(signal, dtype=np.float32)
+    if values.size < MEL_WINDOW_FRAMES * HOP_LENGTH:
+        # Shorter than one 2 s window: zero-pad so exactly one window exists.
+        values = pad_or_truncate(values, (MEL_WINDOW_FRAMES - 1) * HOP_LENGTH)
+    mel = librosa.feature.melspectrogram(
+        y=values, sr=TARGET_SR, n_fft=N_FFT, hop_length=HOP_LENGTH,
+        n_mels=N_MELS, fmin=FMIN_HZ, fmax=FMAX_HZ,
+    )
+    db = 10.0 * np.log10(np.maximum(mel, 10.0 ** (MEL_DB_FLOOR / 10.0)))
+    return db.astype(np.float32)
+
+
+def mel_windows(signal: np.ndarray) -> np.ndarray:
+    """(n, 1, 64, 126) standardised log-mel windows of a conditioned 2 kHz signal."""
+    db = log_mel_spectrogram(signal)
+    frames = db.shape[1]
+    if frames < MEL_WINDOW_FRAMES:
+        db = np.pad(db, ((0, 0), (0, MEL_WINDOW_FRAMES - frames)), constant_values=MEL_DB_FLOOR)
+        frames = MEL_WINDOW_FRAMES
+    starts = range(0, frames - MEL_WINDOW_FRAMES + 1, MEL_WINDOW_STEP)
+    windows = np.stack([db[:, s : s + MEL_WINDOW_FRAMES] for s in starts])
+    mean = windows.mean(axis=(1, 2), keepdims=True)
+    std = windows.std(axis=(1, 2), keepdims=True)
+    windows = (windows - mean) / np.maximum(std, 1e-6)
+    return windows[:, None, :, :].astype(np.float32)
+
+
+HEART_RATE_RANGE_BPM = (40.0, 180.0)
+HIGH_BAND_HZ = (150.0, 400.0)
+# 90th percentile of the ratio over 200 random normal training recordings
+# (abnormal median 0.021, normal median 0.017): "elevated" means higher than
+# 9 in 10 normal recordings. A descriptive cue, not a classifier.
+HIGH_BAND_ELEVATED = 0.13
+
+
+def acoustic_descriptors(signal: np.ndarray, sr: int = TARGET_SR) -> dict[str, Any]:
+    """Explanation-only descriptors of a conditioned signal; never model inputs.
+
+    * ``heart_rate_bpm``: period of the strongest autocorrelation peak of the
+      50 ms amplitude envelope within 40-180 bpm, or None when no clear
+      rhythm (peak correlation < 0.2) is found;
+    * ``high_band_energy_ratio``: share of 25-400 Hz energy above 150 Hz.
+      Murmurs and noise raise it; clean S1/S2 sit mostly below 150 Hz;
+    * ``duration_s`` and ``signal_quality`` (``ok`` / ``silent`` / ``very_short``).
+    """
+    values = np.asarray(signal, dtype=np.float64)
+    duration = values.size / sr
+    rms = float(np.sqrt(np.mean(values**2))) if values.size else 0.0
+    quality = "silent" if rms < 1e-4 else "very_short" if duration < 3.0 else "ok"
+    out: dict[str, Any] = {"duration_s": round(duration, 2), "heart_rate_bpm": None,
+                           "high_band_energy_ratio": None, "signal_quality": quality}
+    if quality == "silent":
+        return out
+
+    spectrum = np.abs(np.fft.rfft(values)) ** 2
+    freqs = np.fft.rfftfreq(values.size, 1.0 / sr)
+    band = (freqs >= BANDPASS_HZ[0]) & (freqs <= BANDPASS_HZ[1])
+    high = (freqs >= HIGH_BAND_HZ[0]) & (freqs <= HIGH_BAND_HZ[1])
+    total = spectrum[band].sum()
+    if total > 0:
+        out["high_band_energy_ratio"] = round(float(spectrum[high].sum() / total), 3)
+
+    step = sr // 100  # envelope at 100 Hz
+    kernel = np.ones(int(0.05 * sr)) / int(0.05 * sr)
+    envelope = np.convolve(np.abs(values), kernel, mode="same")[::step]
+    envelope = envelope - envelope.mean()
+    if envelope.size > 2 and np.any(envelope):
+        n = int(2 ** np.ceil(np.log2(2 * envelope.size)))
+        spec = np.fft.rfft(envelope, n)
+        acf = np.fft.irfft(spec * np.conj(spec), n)[: envelope.size]
+        acf = acf / acf[0]
+        lo = int(round(100 * 60.0 / HEART_RATE_RANGE_BPM[1]))
+        hi = min(int(round(100 * 60.0 / HEART_RATE_RANGE_BPM[0])), envelope.size - 1)
+        if hi > lo:
+            lag = lo + int(np.argmax(acf[lo : hi + 1]))
+            if acf[lag] >= 0.2:
+                out["heart_rate_bpm"] = round(60.0 * 100 / lag, 1)
+    return out
+
+
+def describe_descriptors(descriptors: dict[str, Any]) -> list[str]:
+    """Short phrases for the agent prompt and the RAG query."""
+    phrases = []
+    if descriptors.get("signal_quality") != "ok":
+        phrases.append(f"signal quality: {str(descriptors.get('signal_quality')).replace('_', ' ')}")
+    hr = descriptors.get("heart_rate_bpm")
+    if hr is None:
+        phrases.append("no regular heart rhythm detected")
+    else:
+        label = "bradycardic range" if hr < 60 else "tachycardic range" if hr > 100 else "normal range"
+        phrases.append(f"estimated heart rate {hr:.0f} bpm ({label})")
+    ratio = descriptors.get("high_band_energy_ratio")
+    if ratio is not None:
+        level = "elevated" if ratio >= HIGH_BAND_ELEVATED else "typical"
+        phrases.append(f"{level} high-frequency (150-400 Hz) energy, {ratio:.0%} of band energy")
+    phrases.append(f"recording length {descriptors.get('duration_s', 0):.1f} s")
+    return phrases
+
+
 def prepare_signal(payload: bytes) -> dict[str, Any]:
     """Decode a WAV and apply the shared preprocessing used for 26-feature ML."""
     raw_mono, orig_sr = load_wav_bytes(payload)
     signal = condition_signal(raw_mono, orig_sr)
     mfcc_matrix = extract_mfcc_matrix(signal, sr=TARGET_SR)
     mfcc_vector = vectorize_mfcc_matrix(mfcc_matrix)
+    descriptors = acoustic_descriptors(signal, sr=TARGET_SR)
     return {
         "signal": signal,
         "orig_sr": orig_sr,
         "target_sr": TARGET_SR,
         "window_seconds": None,
-        "summary": extract_features(signal, sr=TARGET_SR),
+        "summary": {**extract_features(signal, sr=TARGET_SR), "descriptors": descriptors},
         "mfcc_matrix": mfcc_matrix,
         "mfcc_vector": mfcc_vector,
-        "detected_features": [],
+        "detected_features": describe_descriptors(descriptors),
     }

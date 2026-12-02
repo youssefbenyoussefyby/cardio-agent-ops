@@ -169,3 +169,83 @@ def test_diagnostic_features_are_not_the_model_vector():
     vector = extract_mfcc_vector(signal, sr=TARGET_SR)
     assert "rms_energy" in details and "zero_crossing_rate" in details
     assert vector.shape == (26,)
+
+
+# ---------------------------------------------------------------------------
+# Explanation-only acoustic descriptors
+# ---------------------------------------------------------------------------
+def _heartbeat(bpm: float, seconds: float = 12.0, sr: int = 2_000, murmur: bool = False) -> np.ndarray:
+    rng = np.random.default_rng(3)
+    t = np.arange(int(sr * seconds)) / sr
+    x = np.zeros_like(t)
+    for beat in np.arange(0.1, seconds - 0.5, 60.0 / bpm):
+        x += np.exp(-((t - beat) ** 2) / (2 * 0.02**2)) * np.sin(2 * np.pi * 50 * t)
+        x += 0.6 * np.exp(-((t - beat - 0.3) ** 2) / (2 * 0.015**2)) * np.sin(2 * np.pi * 70 * t)
+        if murmur:
+            window = (t > beat + 0.05) & (t < beat + 0.27)
+            x[window] += 0.5 * rng.normal(0, 1, window.sum())
+    return x / np.max(np.abs(x))
+
+
+@pytest.mark.parametrize("bpm", [55, 72, 110])
+def test_heart_rate_descriptor_tracks_the_beat(bpm):
+    from src.preprocessor import acoustic_descriptors, bandpass_filter
+
+    d = acoustic_descriptors(bandpass_filter(_heartbeat(bpm)))
+    assert d["heart_rate_bpm"] == pytest.approx(bpm, abs=5)
+    assert d["signal_quality"] == "ok"
+
+
+def test_murmur_raises_high_band_energy_and_is_described():
+    from src.preprocessor import HIGH_BAND_ELEVATED, acoustic_descriptors, bandpass_filter, describe_descriptors
+
+    clean = acoustic_descriptors(bandpass_filter(_heartbeat(72)))
+    noisy = acoustic_descriptors(bandpass_filter(_heartbeat(72, murmur=True)))
+    assert noisy["high_band_energy_ratio"] > clean["high_band_energy_ratio"]
+    assert noisy["high_band_energy_ratio"] >= HIGH_BAND_ELEVATED
+    phrases = describe_descriptors(noisy)
+    assert any(p.startswith("elevated high-frequency") for p in phrases)
+    assert any("72 bpm" in p or "71 bpm" in p or "73 bpm" in p for p in phrases)
+
+
+def test_silent_signal_has_no_rhythm():
+    from src.preprocessor import acoustic_descriptors, describe_descriptors
+
+    d = acoustic_descriptors(np.zeros(8_000, dtype=np.float32))
+    assert d["signal_quality"] == "silent" and d["heart_rate_bpm"] is None
+    assert "no regular heart rhythm detected" in describe_descriptors(d)
+
+
+def test_prepare_signal_returns_descriptor_phrases():
+    import io
+
+    import soundfile as sf
+    from src.preprocessor import prepare_signal
+
+    buffer = io.BytesIO()
+    sf.write(buffer, (0.5 * _heartbeat(72)).astype(np.float32), 2_000, format="WAV", subtype="PCM_16")
+    prepared = prepare_signal(buffer.getvalue())
+    assert prepared["summary"]["descriptors"]["heart_rate_bpm"] == pytest.approx(72, abs=5)
+    assert any("bpm" in phrase for phrase in prepared["detected_features"])
+
+
+def test_warm_up_runs_every_loaded_model():
+    """The audio engine pre-compiles librosa/numba at start-up instead of on the first request."""
+    from pathlib import Path
+
+    from src import inference_server
+    from src.inference import AudioEngine
+
+    root = Path(__file__).resolve().parents[1]
+    engine = AudioEngine(root / "models" / "cardio_model_26.onnx", root / "models" / "cardio_model_26.json",
+                         load_variants=False)
+    calls = []
+    original = engine.analyze_wav
+
+    def spy(payload, model_variant=None):
+        calls.append(model_variant)
+        return original(payload, model_variant=model_variant)
+
+    engine.analyze_wav = spy
+    assert inference_server.warm_up(engine) > 0
+    assert calls == ["svm_rbf"]
