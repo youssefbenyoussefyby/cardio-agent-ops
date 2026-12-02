@@ -98,7 +98,7 @@ cd cardio-agent-ops
 cp .env.example .env
 ```
 
-Edit `.env` to choose the LLM provider and change `GRAFANA_ADMIN_PASSWORD`. For local Ollama, keep `LLM_PROVIDER=ollama`; set `OLLAMA_MODEL` after registering the trained GGUF. To use Groq instead, set `LLM_PROVIDER=groq` and provide its API key.
+Edit `.env` to choose the LLM provider and change `GRAFANA_ADMIN_PASSWORD`. For local Ollama, keep `LLM_PROVIDER=ollama`; set `OLLAMA_MODEL` after registering the trained GGUF. To use Groq instead, set `LLM_PROVIDER=groq` and provide its API key. **With no LLM configured the stack still works end to end:** the Cardiologist falls back to an offline, Auditor-checked template writer that cites the retrieved guideline pages.
 
 ```dotenv
 LLM_PROVIDER=ollama
@@ -130,6 +130,7 @@ docker compose --profile local-llm up -d
 curl -F "file=@sample.wav" http://localhost:8005/analyze_pcg
 ```
 
+- **Pre-flight check:** `python tools/demo_check.py` checks every service and runs three held-out recordings through the full chain (prints `READY`). The presentation runbook is [`docs/PRESENTATION.md`](docs/PRESENTATION.md).
 - **Swagger / OpenAPI docs:** `http://localhost:8005/docs` (`api-gateway`), `http://localhost:8001/docs` (`audio-engine`), `http://localhost:8003/docs` (`rag-engine`).
 
 ---
@@ -243,7 +244,7 @@ START ──▶ Analyst ──▶ Cardiologist (RAG + configured LLM) ──▶ 
    - `no_unsafe_claims`: blocks phrases such as `"you have "`, `"diagnosis is "`, `"i diagnose"`, `"prescribe"`, `"take medication"`, `"start medication"`
    - `citations_supported`: when guideline passages were retrieved, confirms the explanation references a guideline/source/citation
 
-If any check fails and `revision_count < GRAPH_MAX_REVISIONS` (default `1`), the graph routes back to the Cardiologist with the failed check names attached. If it still fails after reaching `GRAPH_MAX_REVISIONS`, the orchestrator returns the output with `audit_status: "rejected"` rather than looping indefinitely. Setting `GRAPH_MODE=single` restores the one-shot Cardiologist pass (`audit_status: "not_run"`).
+If any check fails and `revision_count < GRAPH_MAX_REVISIONS` (default `1`), the graph routes back to the Cardiologist with the failed check names attached. If it still fails after reaching `GRAPH_MAX_REVISIONS`, the orchestrator returns `audit_status: "rejected"` and replaces the draft with a fixed safe template rather than looping indefinitely. When no LLM is configured, or the provider call fails, the Cardiologist writes a deterministic explanation from the model output and the citations (`model: "template"`); the Auditor checks it like any other draft. Setting `GRAPH_MODE=single` restores the one-shot Cardiologist pass (`audit_status: "not_run"`).
 
 ---
 
@@ -287,7 +288,7 @@ Grafana (`http://localhost:3000`) automatically provisions the Prometheus dataso
 
 ### MLflow Tracking
 
-MLflow (`http://localhost:5000`) stores SQLite metadata and artifacts in the `mlflow_data` Docker volume, recording runs across `audio-engine-inference`, `audio-engine-benchmark`, `cardio-rag`, and `cardio-orchestrator` without logging raw WAV audio, PDF text, or patient data.
+MLflow (`http://localhost:5000`) stores SQLite metadata and artifacts in the `mlflow_data` Docker volume, recording runs across `audio-engine-inference`, `cardio-rag`, `cardio-rag-evaluation` and `cardio-orchestrator` without logging raw WAV audio, PDF text, or patient data. Training runs (`audio-benchmark`, `llm-qlora`) are logged to the committed file store `mlruns/`; `python tools/sync_mlruns.py` copies them to the server so one UI shows training and serving.
 
 ---
 

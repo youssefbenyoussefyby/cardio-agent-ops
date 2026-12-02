@@ -65,7 +65,9 @@ engine, orchestrator and RAG engine are healthy.
    audio hash and the model's sha256.
 2. The audio engine resamples to 2 kHz, band-passes, runs the ONNX model, and computes the descriptors.
 3. The orchestrator's Analyst writes a deterministic triage report.
-4. The Cardiologist retrieves 4 guideline passages and asks the LLM for an explanation.
+4. The Cardiologist retrieves 4 guideline passages and asks the LLM for an explanation. With no LLM configured, or
+   if the provider fails, it uses an offline writer: a deterministic explanation built from the model output and
+   the citations. The answer then names `template` as its writer.
 5. The Auditor checks the draft. If it fails, the Cardiologist rewrites it once; if it fails again, a fixed safe
    template replaces it.
 
@@ -145,7 +147,7 @@ pasted here from `models/benchmark_report.json → tables_markdown.benchmark_5`.
 | Decision Tree | 0.772 ± 0.039 | 0.746 ± 0.045 | 0.475 ± 0.030 | 0.587 ± 0.013 | 0.838 ± 0.008 |
 | SVM-RBF (served) | **0.817 ± 0.019** | 0.840 ± 0.004 | 0.600 ± 0.009 | 0.692 ± 0.011 | 0.912 ± 0.002 |
 | Custom CNN | 0.791 ± 0.050 | 0.830 ± 0.027 | 0.580 ± 0.027 | 0.667 ± 0.009 | 0.898 ± 0.008 |
-| ResNet18 transfer | ⏳ fold 1: 0.839 | ⏳ fold 1: 0.869 | ⏳ 0.652 | ⏳ 0.734 | ⏳ 0.930 |
+| ResNet18 transfer | ⏳ folds 1, 2: 0.839, 0.682 | ⏳ 0.869, 0.931 | ⏳ 0.652, 0.744 | ⏳ 0.734, 0.712 | ⏳ 0.930, 0.927 |
 | Transformer-CNN | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
 
 Per-fold CNN results (`models/deep_runs/custom_cnn_fold*.json`):
@@ -158,7 +160,9 @@ Per-fold CNN results (`models/deep_runs/custom_cnn_fold*.json`):
 
 The CNN's fold-3 threshold (0.94) shows the cost of choosing it on a 343-recording hold-out rather than full
 out-of-fold scores: the hold-out is small, so the threshold varies between folds and recall drops. This
-difference from DT and SVM was accepted to keep CPU training under a day.
+difference from DT and SVM was accepted to keep CPU training under a day. ResNet18 shows the same effect: fold 2
+ranks as well as fold 1 (AUC 0.927 vs 0.930), but its hold-out threshold landed at 0.754 and recall fell to 0.682.
+Thresholds were not retuned on the test folds.
 
 **Control: the inherited 44.1 kHz contract, same folds.** SVM recall 0.800 ± 0.044, AUC 0.922. The 2 kHz contract
 matches it on average and is much more even across sources: set b recall is 0.73 at 2 kHz against 0.44 at 44.1 kHz.
@@ -189,6 +193,10 @@ recording device (see §9).
 | `cardio-rag` | MLflow server | one run per ingested guideline: pages, chunks, pages skipped |
 | `cardio-orchestrator` | MLflow server | one run per explanation: provider, audit status, failed checks, tokens, latency |
 | `audio-engine-inference` | MLflow server | inference traceability: model sha256, latency, class |
+
+Training runs live in the committed file store; `python tools/sync_mlruns.py` copies them, with their per-epoch
+metric history and artefacts, to the MLflow server, so one UI (http://localhost:5000) shows training and serving.
+The copy is idempotent (tag `sync.source_run_id`).
 
 ⏳ *Screenshots of the run list, a CNN loss curve and the RAG comparison go in `docs/figures/mlflow/`.*
 
@@ -270,6 +278,7 @@ TOE) are genuine retrieval misses: the relevant pages lose to more general passa
 | Prompt | passages are labelled *untrusted reference text*, with an instruction not to follow instructions inside them |
 | Auditor | 7 deterministic checks: length; states class; states "not a diagnosis"; mentions a clinician; any quoted % within 5 points of the model probability; no diagnostic or prescriptive pattern; cites a guideline when passages were given |
 | Revision | one rewrite with the failed checks, then a fixed safe template that contains only the model output |
+| Availability | no LLM or a failing provider → offline template writer (model output + citation titles/pages, never passage text), still audited |
 | Data locality | with `LLM_PROVIDER=ollama` the prompt, the model output and the audio never leave the Compose network |
 
 During this work the Auditor found a real collision. The audio engine printed a descriptor as "…energy, 14% of band
@@ -279,7 +288,7 @@ energy", and an explanation quoting it would fail the probability check. The des
 
 ## 8. Quality assurance and CI/CD
 
-- **Tests:** **139** tests (`pytest tests/`). They cover signal transforms and contract parameters, the fold
+- **Tests:** **145** tests (`pytest tests/`). They cover signal transforms and contract parameters, the fold
   protocol (a spy test checks that test-fold rows never reach fitting), training end to end on synthetic WAVs,
   ONNX parity for each deep model, the gateway, orchestrator and Auditor, RAG ingestion and evaluation, and **LLM
   conformance**: dataset targets pass the live `/explain` chain and the Pydantic response models.
