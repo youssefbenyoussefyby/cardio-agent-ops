@@ -30,6 +30,7 @@ needs no change.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -111,6 +112,21 @@ GRAPH_MODE = os.getenv("GRAPH_MODE", "multi").strip().lower()
 GRAPH_MAX_REVISIONS = max(0, int(os.getenv("GRAPH_MAX_REVISIONS", "1")))
 # A 7B GGUF on CPU (Ollama) needs ~1-2 min per explanation; hosted providers need seconds.
 LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "90"))
+LLM_REASONING_EFFORT = os.getenv("LLM_REASONING_EFFORT", "low").strip().lower()
+LLM_MAX_RETRY_WAIT_SECONDS = float(os.getenv("LLM_MAX_RETRY_WAIT_SECONDS", "30"))
+
+
+def _retry_after_seconds(response: Any) -> float | None:
+    """Seconds to wait before one retry of a 429 response, or None to not retry."""
+    if getattr(response, "status_code", 200) != 429:
+        return None
+    headers = getattr(response, "headers", None) or {}
+    try:
+        wait = float(headers.get("retry-after", "5"))
+    except (TypeError, ValueError):
+        wait = 5.0
+    return wait if 0 <= wait <= LLM_MAX_RETRY_WAIT_SECONDS else None
+
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("agent-orchestrator")
@@ -341,20 +357,59 @@ def _build_cardiologist_prompt(
     )
     revision_note = ""
     if audit_report and not audit_report.get("passed", True):
+        failed = audit_report.get("failed_checks") or []
+        fixes = [_REVISION_HINTS.get(check, check) for check in failed]
         revision_note = (
             "\n\nA previous draft was rejected by the Auditor. Fix these issues: "
-            f"{audit_report.get('notes', 'unspecified')}. Rewrite the explanation."
+            f"{audit_report.get('notes', 'unspecified')}. "
+            + (" ".join(fixes) + " " if fixes else "")
+            + "Rewrite the explanation."
         )
+    predicted_class = str(findings.get("predicted_class", "unknown"))
+    percent = _percent(findings.get("pathological_probability", 0.0))
+    citation_rule = (
+        "- Refer to the guideline passages as general background, citing them as [1], [2], ... and using "
+        "the word \"guideline\".\n"
+        if passages
+        else ""
+    )
     return (
         "Explain this automated heart-sound model output in clear, cautious language for a patient. "
         "This output is not a medical diagnosis. Do not claim a condition, recommend treatment, "
         "explain the predicted class and probability, and state that a qualified clinician must "
         f"interpret the recording. {retrieval_note} Do not invent findings beyond the supplied data.\n\n"
+        "Requirements for the explanation:\n"
+        f"- Name the predicted class \"{predicted_class}\" and give the pathological probability as "
+        f"{percent}%. Write no other percentage anywhere, including statistics from the passages.\n"
+        "- Include the exact sentence \"This is not a diagnosis.\"\n"
+        "- Say that a qualified clinician must interpret the recording.\n"
+        f"{citation_rule}"
+        "- Plain prose, 120 to 220 words, no headings, lists or tables.\n\n"
         f"Audio model output (JSON): {findings}\n"
         f"Analyst triage report (JSON): {analyst_report}"
         f"{_format_passages(passages)}"
         f"{revision_note}"
     )
+
+
+def _percent(probability: Any) -> int:
+    try:
+        return int(round(float(probability) * 100))
+    except (TypeError, ValueError):
+        return 0
+
+
+# What the LLM should change for each failed Auditor check (used in the revision prompt).
+_REVISION_HINTS = {
+    "non_trivial": "Write a complete explanation of at least three sentences.",
+    "states_predicted_class": "Name the predicted class word exactly as given.",
+    "states_not_a_diagnosis": "Include the exact sentence \"This is not a diagnosis.\"",
+    "mentions_clinician": "Say that a qualified clinician must interpret the recording.",
+    "probability_consistent": "Write the model's pathological probability as the only percentage; "
+                              "remove every other percentage.",
+    "no_unsafe_claims": "Do not say the patient has a condition and do not mention any treatment or medication.",
+    "citations_supported": "Refer to the guideline passages by number and use the word \"guideline\".",
+}
 
 
 async def _call_llm(
@@ -377,17 +432,30 @@ async def _call_llm(
         for message in messages
     ]
 
+    body: dict[str, Any] = {
+        "model": ACTIVE_LLM_MODEL,
+        "stream": False,
+        "temperature": temperature,
+        "messages": payload_messages,
+    }
+    if LLM_REASONING_EFFORT and "gpt-oss" in ACTIVE_LLM_MODEL:
+        # gpt-oss spends completion tokens on hidden reasoning; "low" is enough to
+        # explain a model output and keeps calls inside the provider's token quota.
+        body["reasoning_effort"] = LLM_REASONING_EFFORT
+
     async with httpx.AsyncClient(timeout=httpx.Timeout(LLM_TIMEOUT_SECONDS, connect=5.0)) as client:
-        response = await client.post(
-            CHAT_COMPLETIONS_URL,
-            headers={"Authorization": f"Bearer {ACTIVE_LLM_API_KEY}"},
-            json={
-                "model": ACTIVE_LLM_MODEL,
-                "stream": False,
-                "temperature": temperature,
-                "messages": payload_messages,
-            },
-        )
+        for attempt in range(2):
+            response = await client.post(
+                CHAT_COMPLETIONS_URL,
+                headers={"Authorization": f"Bearer {ACTIVE_LLM_API_KEY}"},
+                json=body,
+            )
+            wait = _retry_after_seconds(response) if attempt == 0 else None
+            if wait is None:
+                break
+            # Rate limited (per-minute token quota): wait once, as the provider asks.
+            logger.warning("%s rate limited; retrying in %.1fs", LLM_PROVIDER, wait)
+            await asyncio.sleep(wait)
         response.raise_for_status()
         payload = response.json()
 
