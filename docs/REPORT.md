@@ -147,7 +147,7 @@ pasted here from `models/benchmark_report.json → tables_markdown.benchmark_5`.
 | Decision Tree | 0.772 ± 0.039 | 0.746 ± 0.045 | 0.475 ± 0.030 | 0.587 ± 0.013 | 0.838 ± 0.008 |
 | SVM-RBF (served) | **0.817 ± 0.019** | 0.840 ± 0.004 | 0.600 ± 0.009 | 0.692 ± 0.011 | 0.912 ± 0.002 |
 | Custom CNN | 0.791 ± 0.050 | 0.830 ± 0.027 | 0.580 ± 0.027 | 0.667 ± 0.009 | 0.898 ± 0.008 |
-| ResNet18 transfer | ⏳ folds 1, 2: 0.839, 0.682 | ⏳ 0.869, 0.931 | ⏳ 0.652, 0.744 | ⏳ 0.734, 0.712 | ⏳ 0.930, 0.927 |
+| ResNet18 transfer | 0.766 ± 0.065 | **0.902 ± 0.026** | **0.701 ± 0.038** | **0.729 ± 0.012** | **0.929 ± 0.002** |
 | Transformer-CNN | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
 
 Per-fold CNN results (`models/deep_runs/custom_cnn_fold*.json`):
@@ -161,8 +161,13 @@ Per-fold CNN results (`models/deep_runs/custom_cnn_fold*.json`):
 The CNN's fold-3 threshold (0.94) shows the cost of choosing it on a 343-recording hold-out rather than full
 out-of-fold scores: the hold-out is small, so the threshold varies between folds and recall drops. This
 difference from DT and SVM was accepted to keep CPU training under a day. ResNet18 shows the same effect: fold 2
-ranks as well as fold 1 (AUC 0.927 vs 0.930), but its hold-out threshold landed at 0.754 and recall fell to 0.682.
-Thresholds were not retuned on the test folds.
+ranks as well as fold 1 (AUC 0.927 vs 0.930), but its hold-out threshold landed at 0.754 and recall fell to 0.682
+(folds 1–3: recall 0.839 / 0.682 / 0.776). Thresholds were not retuned on the test folds.
+
+**Selection (four of five models; `tools/merge_benchmark.py`, `models/benchmark_report.json`).** The SVM keeps the
+default slot on mean pathological recall (0.817). ResNet18 is the better ranker (AUC 0.929, best specificity,
+precision and F1), so the gap is in the operating point, not the model: an out-of-fold threshold for the CNNs is
+the clearest next improvement.
 
 **Control: the inherited 44.1 kHz contract, same folds.** SVM recall 0.800 ± 0.044, AUC 0.922. The 2 kHz contract
 matches it on average and is much more even across sources: set b recall is 0.73 at 2 kHz against 0.44 at 44.1 kHz.

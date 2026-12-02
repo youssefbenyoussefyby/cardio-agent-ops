@@ -161,13 +161,14 @@ Current benchmark (mean ± std over the 3 test folds; `models/benchmark_report.j
 | Decision Tree | 0.772 ± 0.039 | 0.746 ± 0.045 | 0.838 |
 | **SVM-RBF (served)** | **0.817 ± 0.019** | 0.840 ± 0.004 | 0.912 |
 | Custom CNN | 0.791 ± 0.050 | 0.830 ± 0.027 | 0.898 |
-| ResNet18 (folds 1–2 so far) | 0.839 / 0.682 | 0.869 / 0.931 | 0.930 / 0.927 |
+| ResNet18 transfer | 0.766 ± 0.065 | **0.902 ± 0.026** | **0.929** |
 | Transformer-CNN | training | | |
 
 How to read ResNet18: it ranks recordings as well as or better than the SVM (AUC 0.93 vs 0.91), but its recall
 moves with the threshold. That threshold is picked on a small patient hold-out (about 340 recordings); on fold 2
 it landed at 0.75 and recall dropped to 0.68. The SVM's threshold comes from full out-of-fold scores, so it is
-stabler. The selection rule is on recall, so **the SVM stays served unless the final mean says otherwise**. We
+stabler (std 0.019 vs 0.065). The selection rule is on recall, so **the SVM stays served**, and ResNet18 is
+offered in the model menu as the high-specificity alternative. We
 did not retune thresholds on the test folds, which would have been leakage.
 
 ---

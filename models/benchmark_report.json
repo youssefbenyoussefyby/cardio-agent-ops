@@ -485,11 +485,309 @@
           "fn": 48
         }
       ]
+    },
+    {
+      "name": "custom_cnn",
+      "contract": "mel_64x126_2k_v2",
+      "role": "candidate",
+      "recall_pathological_mean": 0.7914,
+      "recall_pathological_std": 0.05,
+      "specificity_mean": 0.8295,
+      "specificity_std": 0.0273,
+      "precision_pathological_mean": 0.5796,
+      "precision_pathological_std": 0.0274,
+      "f1_pathological_mean": 0.6673,
+      "f1_pathological_std": 0.0091,
+      "balanced_accuracy_mean": 0.8104,
+      "balanced_accuracy_std": 0.0129,
+      "roc_auc_mean": 0.8982,
+      "roc_auc_std": 0.0079,
+      "threshold_mean": 0.699,
+      "threshold_std": 0.1703,
+      "recall_mean": 0.7914,
+      "per_source_recall": {
+        "a": {
+          "n_pathological": 292,
+          "recall": 0.8082
+        },
+        "b": {
+          "n_pathological": 104,
+          "recall": 0.5769
+        },
+        "c": {
+          "n_pathological": 24,
+          "recall": 0.8333
+        },
+        "d": {
+          "n_pathological": 28,
+          "recall": 0.9643
+        },
+        "e": {
+          "n_pathological": 183,
+          "recall": 0.9836
+        },
+        "f": {
+          "n_pathological": 34,
+          "recall": 1.0
+        },
+        "pascal": {
+          "n_pathological": 193,
+          "recall": 0.6321
+        }
+      },
+      "folds": [
+        {
+          "fold": 1,
+          "params": {
+            "lr": 0.001,
+            "epochs": 30,
+            "patience": 5,
+            "batch_size": 64,
+            "windows_per_recording": 6,
+            "pretrained": true
+          },
+          "best_epoch": 15,
+          "val_roc_auc": 0.9085365853658537,
+          "n_train": 2405,
+          "n_test": 1260,
+          "n_fit": 2061,
+          "n_val": 344,
+          "recall_pathological": 0.8531468531468531,
+          "specificity": 0.8039014373716632,
+          "precision_pathological": 0.5609195402298851,
+          "f1_pathological": 0.6768377253814147,
+          "accuracy": 0.8150793650793651,
+          "balanced_accuracy": 0.8285241452592582,
+          "roc_auc": 0.8997788658979624,
+          "threshold": 0.5574292971028222,
+          "tp": 244,
+          "tn": 783,
+          "fp": 191,
+          "fn": 42,
+          "seconds": 2976.2,
+          "mlflow_run_id": "024753dba0f84f6199d8455e448b0fd8"
+        },
+        {
+          "fold": 2,
+          "params": {
+            "lr": 0.001,
+            "epochs": 30,
+            "patience": 5,
+            "batch_size": 64,
+            "windows_per_recording": 6,
+            "pretrained": true
+          },
+          "best_epoch": 21,
+          "val_roc_auc": 0.9209644386520202,
+          "n_train": 2405,
+          "n_test": 1260,
+          "n_fit": 2061,
+          "n_val": 344,
+          "recall_pathological": 0.7902097902097902,
+          "specificity": 0.8172484599589322,
+          "precision_pathological": 0.5594059405940595,
+          "f1_pathological": 0.6550724637681159,
+          "accuracy": 0.8111111111111111,
+          "balanced_accuracy": 0.8037291250843612,
+          "roc_auc": 0.8878498298416162,
+          "threshold": 0.6011391615166384,
+          "tp": 226,
+          "tn": 796,
+          "fp": 178,
+          "fn": 60,
+          "seconds": 2313.9,
+          "mlflow_run_id": "a62c1ee3baf24057a188d54ce500a74e"
+        },
+        {
+          "fold": 3,
+          "params": {
+            "lr": 0.001,
+            "epochs": 30,
+            "patience": 5,
+            "batch_size": 64,
+            "windows_per_recording": 6,
+            "pretrained": true
+          },
+          "best_epoch": 20,
+          "val_roc_auc": 0.9426067288662708,
+          "n_train": 2405,
+          "n_test": 1259,
+          "n_fit": 2062,
+          "n_val": 343,
+          "recall_pathological": 0.7307692307692307,
+          "specificity": 0.8674203494347379,
+          "precision_pathological": 0.6183431952662722,
+          "f1_pathological": 0.6698717948717948,
+          "accuracy": 0.8363780778395552,
+          "balanced_accuracy": 0.7990947901019843,
+          "roc_auc": 0.9068916694815976,
+          "threshold": 0.9385140029823079,
+          "tp": 209,
+          "tn": 844,
+          "fp": 129,
+          "fn": 77,
+          "seconds": 1704.2,
+          "mlflow_run_id": "7ab32fa2acf247c6be76407b04d4ab8d"
+        }
+      ]
+    },
+    {
+      "name": "resnet18",
+      "contract": "mel_64x126_2k_v2",
+      "role": "candidate",
+      "recall_pathological_mean": 0.7657,
+      "recall_pathological_std": 0.0647,
+      "specificity_mean": 0.9017,
+      "specificity_std": 0.0257,
+      "precision_pathological_mean": 0.7012,
+      "precision_pathological_std": 0.0378,
+      "f1_pathological_mean": 0.7285,
+      "f1_pathological_std": 0.0122,
+      "balanced_accuracy_mean": 0.8337,
+      "balanced_accuracy_std": 0.02,
+      "roc_auc_mean": 0.9295,
+      "roc_auc_std": 0.0017,
+      "threshold_mean": 0.6369,
+      "threshold_std": 0.0833,
+      "recall_mean": 0.7657,
+      "per_source_recall": {
+        "a": {
+          "n_pathological": 292,
+          "recall": 0.7774
+        },
+        "b": {
+          "n_pathological": 104,
+          "recall": 0.5577
+        },
+        "c": {
+          "n_pathological": 24,
+          "recall": 0.9167
+        },
+        "d": {
+          "n_pathological": 28,
+          "recall": 0.8571
+        },
+        "e": {
+          "n_pathological": 183,
+          "recall": 0.9781
+        },
+        "f": {
+          "n_pathological": 34,
+          "recall": 1.0
+        },
+        "pascal": {
+          "n_pathological": 193,
+          "recall": 0.5855
+        }
+      },
+      "folds": [
+        {
+          "fold": 1,
+          "params": {
+            "lr": 0.0001,
+            "epochs": 30,
+            "patience": 5,
+            "batch_size": 64,
+            "windows_per_recording": 6,
+            "pretrained": true
+          },
+          "best_epoch": 8,
+          "val_roc_auc": 0.9381865574380934,
+          "n_train": 2405,
+          "n_test": 1260,
+          "n_fit": 2061,
+          "n_val": 344,
+          "recall_pathological": 0.8391608391608392,
+          "specificity": 0.8685831622176592,
+          "precision_pathological": 0.6521739130434783,
+          "f1_pathological": 0.7339449541284404,
+          "accuracy": 0.861904761904762,
+          "balanced_accuracy": 0.8538720006892492,
+          "roc_auc": 0.9296642782269066,
+          "threshold": 0.5918323159217834,
+          "tp": 240,
+          "tn": 846,
+          "fp": 128,
+          "fn": 46,
+          "seconds": 3290.2,
+          "mlflow_run_id": "c22b36bce9cc49939ce277914521d028"
+        },
+        {
+          "fold": 2,
+          "params": {
+            "lr": 0.0001,
+            "epochs": 30,
+            "patience": 5,
+            "batch_size": 64,
+            "windows_per_recording": 6,
+            "pretrained": true
+          },
+          "best_epoch": 5,
+          "val_roc_auc": 0.9738875442189536,
+          "n_train": 2405,
+          "n_test": 1260,
+          "n_fit": 2061,
+          "n_val": 344,
+          "recall_pathological": 0.6818181818181818,
+          "specificity": 0.9312114989733059,
+          "precision_pathological": 0.7442748091603053,
+          "f1_pathological": 0.7116788321167884,
+          "accuracy": 0.8746031746031746,
+          "balanced_accuracy": 0.8065148403957438,
+          "roc_auc": 0.9273560115449232,
+          "threshold": 0.7537429527900017,
+          "tp": 195,
+          "tn": 907,
+          "fp": 67,
+          "fn": 91,
+          "seconds": 2136.2,
+          "mlflow_run_id": "ca11c80678aa41e4905dd6ef458a2249"
+        },
+        {
+          "fold": 3,
+          "params": {
+            "lr": 0.0001,
+            "epochs": 30,
+            "patience": 5,
+            "batch_size": 64,
+            "windows_per_recording": 6,
+            "pretrained": true
+          },
+          "best_epoch": 13,
+          "val_roc_auc": 0.962303270191311,
+          "n_train": 2405,
+          "n_test": 1259,
+          "n_fit": 2062,
+          "n_val": 343,
+          "recall_pathological": 0.7762237762237763,
+          "specificity": 0.9054470709146968,
+          "precision_pathological": 0.7070063694267515,
+          "f1_pathological": 0.74,
+          "accuracy": 0.8760921366163622,
+          "balanced_accuracy": 0.8408354235692366,
+          "roc_auc": 0.9314390645325895,
+          "threshold": 0.5651509951179227,
+          "tp": 222,
+          "tn": 881,
+          "fp": 92,
+          "fn": 64,
+          "seconds": 5964.3,
+          "mlflow_run_id": "74104d83a1094d0caf8ac35ddda7a481"
+        }
+      ]
     }
   ],
   "tables_markdown": {
-    "v2": "Contract `mfcc_mean_std_26_2k_v2` (3-fold test, mean \u00b1 std)\n\n| Model | Recall (pathological) | Specificity | Precision | F1 | ROC-AUC | Threshold |\n|---|---|---|---|---|---|---|\n| decision_tree | 0.772 \u00b1 0.039 | 0.746 \u00b1 0.045 | 0.475 \u00b1 0.030 | 0.587 \u00b1 0.013 | 0.838 \u00b1 0.008 | 0.447 \u00b1 0.030 |\n| svm_rbf | 0.817 \u00b1 0.019 | 0.840 \u00b1 0.004 | 0.600 \u00b1 0.009 | 0.692 \u00b1 0.011 | 0.912 \u00b1 0.002 | 0.304 \u00b1 0.011 |",
-    "v1_control": "Contract `mfcc_mean_std_26_v1` (3-fold test, mean \u00b1 std)\n\n| Model | Recall (pathological) | Specificity | Precision | F1 | ROC-AUC | Threshold |\n|---|---|---|---|---|---|---|\n| decision_tree | 0.817 \u00b1 0.023 | 0.735 \u00b1 0.038 | 0.478 \u00b1 0.031 | 0.602 \u00b1 0.022 | 0.852 \u00b1 0.020 | 0.459 \u00b1 0.035 |\n| svm_rbf | 0.800 \u00b1 0.044 | 0.869 \u00b1 0.009 | 0.642 \u00b1 0.013 | 0.712 \u00b1 0.022 | 0.922 \u00b1 0.012 | 0.331 \u00b1 0.029 |"
+    "v2": "Contract `mfcc_mean_std_26_2k_v2` (3-fold test, mean ± std)\n\n| Model | Recall (pathological) | Specificity | Precision | F1 | ROC-AUC | Threshold |\n|---|---|---|---|---|---|---|\n| decision_tree | 0.772 ± 0.039 | 0.746 ± 0.045 | 0.475 ± 0.030 | 0.587 ± 0.013 | 0.838 ± 0.008 | 0.447 ± 0.030 |\n| svm_rbf | 0.817 ± 0.019 | 0.840 ± 0.004 | 0.600 ± 0.009 | 0.692 ± 0.011 | 0.912 ± 0.002 | 0.304 ± 0.011 |",
+    "v1_control": "Contract `mfcc_mean_std_26_v1` (3-fold test, mean ± std)\n\n| Model | Recall (pathological) | Specificity | Precision | F1 | ROC-AUC | Threshold |\n|---|---|---|---|---|---|---|\n| decision_tree | 0.817 ± 0.023 | 0.735 ± 0.038 | 0.478 ± 0.031 | 0.602 ± 0.022 | 0.852 ± 0.020 | 0.459 ± 0.035 |\n| svm_rbf | 0.800 ± 0.044 | 0.869 ± 0.009 | 0.642 ± 0.013 | 0.712 ± 0.022 | 0.922 ± 0.012 | 0.331 ± 0.029 |",
+    "benchmark_5": "5-algorithm benchmark (3 official test folds, mean ± std; selection on pathological recall)\n\n| Model | Input | Recall (pathological) | Specificity | Precision | F1 | ROC-AUC |\n|---|---|---|---|---|---|---|\n| svm_rbf **(selected)** | `mfcc_mean_std_26_2k_v2` | 0.817 ± 0.019 | 0.840 ± 0.004 | 0.600 ± 0.009 | 0.692 ± 0.011 | 0.912 ± 0.002 |\n| custom_cnn | `mel_64x126_2k_v2` | 0.791 ± 0.050 | 0.830 ± 0.027 | 0.580 ± 0.027 | 0.667 ± 0.009 | 0.898 ± 0.008 |\n| decision_tree | `mfcc_mean_std_26_2k_v2` | 0.772 ± 0.039 | 0.746 ± 0.045 | 0.475 ± 0.030 | 0.587 ± 0.013 | 0.838 ± 0.008 |\n| resnet18 | `mel_64x126_2k_v2` | 0.766 ± 0.065 | 0.902 ± 0.026 | 0.701 ± 0.038 | 0.729 ± 0.012 | 0.929 ± 0.002 |"
   },
-  "finding": "With the correct protocol and tuned thresholds the 44.1 kHz (v1) and 2 kHz (v2) contracts reach similar mean recall; v2 is deployed because the brief mandates 2 kHz and it is more robust across recording sources (worst-source SVM recall 0.66 vs 0.44 on PhysioNet set b)."
+  "finding": "With the correct protocol and tuned thresholds the 44.1 kHz (v1) and 2 kHz (v2) contracts reach similar mean recall; v2 is deployed because the brief mandates 2 kHz and it is more robust across recording sources (worst-source SVM recall 0.66 vs 0.44 on PhysioNet set b).",
+  "deployed_model": "svm_rbf",
+  "candidates": [
+    "decision_tree",
+    "svm_rbf",
+    "custom_cnn",
+    "resnet18"
+  ]
 }
