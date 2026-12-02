@@ -8,8 +8,15 @@ from src.preprocessor import (
     FEATURE_CONTRACT_VERSION,
     FEATURE_NAMES,
     N_FEATURES,
+    FMAX_HZ,
+    FMIN_HZ,
+    HOP_LENGTH,
+    N_FFT,
+    N_MELS,
     TARGET_SR,
     FeatureContractError,
+    bandpass_filter,
+    condition_signal,
     extract_features,
     extract_mfcc_matrix,
     extract_mfcc_vector,
@@ -26,13 +33,16 @@ def _wav_bytes(samples, sample_rate, subtype="PCM_16"):
 
 
 def test_feature_contract_names_and_parameters():
-    assert FEATURE_CONTRACT_VERSION == "mfcc_mean_std_26_v1"
+    assert FEATURE_CONTRACT_VERSION == "mfcc_mean_std_26_2k_v2"
     assert len(FEATURE_NAMES) == N_FEATURES == 26
     assert FEATURE_NAMES[0] == "mfcc_1_mean"
     assert FEATURE_NAMES[12] == "mfcc_13_mean"
     assert FEATURE_NAMES[13] == "mfcc_1_std"
     assert FEATURE_NAMES[-1] == "mfcc_13_std"
-    assert TARGET_SR == 44_100
+    # The brief mandates 2000 Hz; the mel bank covers only the PCG band.
+    assert TARGET_SR == 2_000
+    assert (N_FFT, HOP_LENGTH, N_MELS) == (256, 32, 64)
+    assert FMIN_HZ == 20.0 and FMAX_HZ == 1_000.0
 
 
 def test_vectorization_order_population_std_and_shape():
@@ -76,24 +86,76 @@ def test_float_wav_is_not_peak_normalized_and_is_mono_averaged():
     np.testing.assert_allclose(mono, [0.3, -0.2], atol=1e-6)
 
 
-def test_prepare_signal_matches_librosa_sidecar_reference():
-    sample_rate = 16_000
-    t = np.arange(sample_rate, dtype=np.float32) / sample_rate
+def test_prepare_signal_matches_independent_reference():
+    """prepare_signal == resample(2 kHz) -> band-pass -> peak-normalise -> librosa MFCC."""
+    from scipy.signal import butter, sosfiltfilt
+
+    sample_rate = 4_000  # PASCAL recordings are 4 kHz
+    t = np.arange(2 * sample_rate, dtype=np.float32) / sample_rate
     mono = (0.25 * np.sin(2 * np.pi * 120 * t)).astype(np.float32)
     payload = _wav_bytes(mono, sample_rate, subtype="FLOAT")
     actual = prepare_signal(payload)
-    reference_signal, sr = librosa.load(
-        io.BytesIO(payload), sr=TARGET_SR, mono=True, dtype=np.float32
-    )
+
+    reference, sr = librosa.load(io.BytesIO(payload), sr=2_000, mono=True, dtype=np.float32)
+    sos = butter(4, (25.0, 400.0), btype="band", fs=2_000, output="sos")
+    reference = sosfiltfilt(sos, reference.astype(np.float64)).astype(np.float32)
+    reference = reference / np.max(np.abs(reference))
     reference_matrix = librosa.feature.mfcc(
-        y=reference_signal, sr=sr, n_mfcc=13, n_fft=2048, hop_length=512
+        y=reference, sr=2_000, n_mfcc=13, n_fft=256, hop_length=32,
+        n_mels=64, fmin=20.0, fmax=1_000.0,
     ).astype(np.float32)
     expected = np.concatenate(
         [reference_matrix.mean(axis=1), reference_matrix.std(axis=1, ddof=0)]
     ).astype(np.float32)
+    assert actual["target_sr"] == 2_000
     assert actual["window_seconds"] is None
     assert actual["mfcc_vector"].shape == (26,)
-    np.testing.assert_allclose(actual["mfcc_vector"], expected, rtol=1e-6, atol=1e-5)
+    np.testing.assert_allclose(actual["mfcc_vector"], expected, rtol=1e-4, atol=1e-3)
+
+
+def _heartbeat_like(sample_rate: int, seconds: float = 4.0) -> np.ndarray:
+    """Band-limited bursts (S1/S2-like) with a 60 Hz and 150 Hz component."""
+    t = np.arange(int(sample_rate * seconds), dtype=np.float64) / sample_rate
+    envelope = np.zeros_like(t)
+    for beat in np.arange(0.2, seconds - 0.3, 0.8):
+        envelope += np.exp(-((t - beat) ** 2) / (2 * 0.02**2))
+        envelope += 0.6 * np.exp(-((t - beat - 0.3) ** 2) / (2 * 0.015**2))
+    return (envelope * (np.sin(2 * np.pi * 60 * t) + 0.5 * np.sin(2 * np.pi * 150 * t))).astype(np.float32)
+
+
+def test_2khz_and_4khz_recordings_of_the_same_sound_give_close_features():
+    """PhysioNet (2 kHz) and PASCAL (4 kHz) audio of one sound must look alike.
+
+    Under the old 44.1 kHz contract the empty high-frequency bands made the
+    features depend on the source sample rate; v2 must not.
+    """
+    v_2k = prepare_signal(_wav_bytes(_heartbeat_like(2_000), 2_000, "FLOAT"))["mfcc_vector"]
+    v_4k = prepare_signal(_wav_bytes(_heartbeat_like(4_000), 4_000, "FLOAT"))["mfcc_vector"]
+    relative = np.linalg.norm(v_2k - v_4k) / np.linalg.norm(v_2k)
+    assert relative < 0.05, relative
+
+
+def test_bandpass_keeps_heart_band_and_attenuates_out_of_band():
+    t = np.arange(4 * TARGET_SR, dtype=np.float64) / TARGET_SR
+
+    def gain(freq):
+        tone = np.sin(2 * np.pi * freq * t).astype(np.float32)
+        out = bandpass_filter(tone)
+        middle = slice(TARGET_SR, 3 * TARGET_SR)  # ignore filter edges
+        return float(np.std(out[middle]) / np.std(tone[middle]))
+
+    assert gain(100.0) > 0.9   # S1/S2 band passes
+    assert gain(800.0) < 0.05  # hiss above the PCG band is removed
+    assert gain(5.0) < 0.05    # baseline drift is removed
+
+
+def test_peak_normalisation_makes_features_gain_invariant():
+    quiet = _heartbeat_like(2_000) * 0.05
+    loud = _heartbeat_like(2_000) * 0.9
+    a = condition_signal(quiet, 2_000)
+    b = condition_signal(loud, 2_000)
+    assert np.isclose(np.max(np.abs(a)), 1.0) and np.isclose(np.max(np.abs(b)), 1.0)
+    np.testing.assert_allclose(a, b, atol=1e-5)
 
 
 def test_bad_wav_is_rejected():

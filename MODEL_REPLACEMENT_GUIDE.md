@@ -1,8 +1,8 @@
 # Model lifecycle and deployment
 
-## Current migration status: PARTIAL
+## Current status: DEPLOYED
 
-The Audio Engine now requires the versioned 26-feature model and refuses to load a legacy contract. The repository does not yet include `models/cardio_model_26.onnx` or its metadata because no permitted real-data validation/selection run has been completed. Therefore Compose starts without a ready audio-engine until that artifact is produced. Do not copy or rename the historical model to satisfy this requirement.
+`models/cardio_model_26.{onnx,json}` holds the selected 2 kHz SVM-RBF (contract `mfcc_mean_std_26_2k_v2`), produced by `services/audio-engine/src/train_benchmark.py`; `models/variants/` holds both benchmarked models. To replace it, retrain with that script (it writes ONNX + metadata + SHA-256 together) and commit both files. The audio engine refuses a model whose contract version, input shape or SHA-256 does not match. Never copy or rename the historical 29-feature model into this slot.
 
 See [the canonical MFCC contract](docs/feature-contract-26.md) for preprocessing, training gates, and the remaining work.
 

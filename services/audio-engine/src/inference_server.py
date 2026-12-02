@@ -9,12 +9,8 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile, status
 
 from src.inference import AudioEngine, MODEL_DIR, model_version_digest
 from src.preprocessor import (
-    FEATURE_CONTRACT_VERSION,
     FEATURE_NAMES,
-    HOP_LENGTH,
-    N_FFT,
-    N_MFCC,
-    TARGET_SR,
+    PREPROCESSING_CONTRACT,
     WINDOW_SECONDS,
 )
 from src.metrics import (
@@ -84,18 +80,12 @@ def build_model_info(model_variant: str) -> ModelInfoResponse:
     for source in (Path(__file__).with_name("inference.py"), Path(__file__).with_name("preprocessor.py")):
         pipeline_digest.update(source.name.encode("utf-8"))
         pipeline_digest.update(source.read_bytes())
+    # Single source of truth: the contract the preprocessor actually applies.
     preprocessing = {
-        "target_sample_rate_hz": TARGET_SR,
+        **PREPROCESSING_CONTRACT,
         "window_seconds": WINDOW_SECONDS,
-        "window_policy": "complete recording; no fixed crop or manual zero padding",
-        "n_mfcc": N_MFCC,
-        "n_fft": N_FFT,
-        "hop_length": HOP_LENGTH,
         "mono": True,
-        "normalization": "PCM-to-float32 only; no peak normalization",
-        "feature_contract_version": FEATURE_CONTRACT_VERSION,
         "feature_names": list(FEATURE_NAMES),
-        "aggregation": "mean(axis=1), then std(axis=1, ddof=0)",
         "pipeline_code_sha256": pipeline_digest.hexdigest(),
     }
     return ModelInfoResponse(

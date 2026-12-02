@@ -1,4 +1,8 @@
-"""Convert Notebook 08's saved sklearn pipeline into an Audio Engine variant.
+"""LEGACY (contract mfcc_mean_std_26_v1, 44.1 kHz): the audio engine now serves
+mfcc_mean_std_26_2k_v2 and rejects artifacts from this tool. Train and export
+with services/audio-engine/src/train_benchmark.py instead. Kept for provenance.
+
+Convert Notebook 08's saved sklearn pipeline into an Audio Engine variant.
 
 The export remains a candidate. It is written only inside
 models_variants/cardioagent_notebook08_output and never replaces models/.

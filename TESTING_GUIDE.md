@@ -1,13 +1,13 @@
 # CardioAgent-Ops — end-to-end test guide
 
-> **Model migration status: PARTIAL.** Existing Docker test commands and expected model details in this guide describe the historical 29-feature deployment. The Audio Engine now requires `models/cardio_model_26.onnx`, which is not present until the dataset and official preprocessing/evaluation rules are reconciled. See [the current contract and blockers](docs/feature-contract-26.md). Unit/API tests pass, but a real-model Compose smoke test cannot pass until that artifact exists.
+> **Model status:** `models/cardio_model_26.onnx` (2 kHz SVM-RBF) is committed, so the plain `docker compose up --build` smoke test runs against the real model. Expected model details further down that mention 29 features or a 0.29 threshold describe the historical deployment; current values come from `GET :8001/model` and [docs/feature-contract-26.md](docs/feature-contract-26.md). Run tests with Python 3.11.
 
 Everything below runs on **Docker only** (9 containers). PowerShell, from
 `C:\Users\Dell\Desktop\cardio-agent-ops\cardio`.
 
 | Container | Host URL | Health |
 |---|---|---|
-| `cardio-api-gateway` | http://localhost:8000 | `/health` |
+| `cardio-api-gateway` | http://localhost:8005 | `/health` |
 | `cardio-audio-engine` | http://localhost:8001 | `/health` |
 | `cardio-agent-orchestrator` | http://localhost:8002 | `/health` |
 | `cardio-rag-engine` | http://localhost:8003 | `/health` |
@@ -61,7 +61,7 @@ The orchestrator's `/health` must report the 3-agent chain:
 ```
 
 The gateway sits on host port 8000, which on this machine is held by
-`wslrelay`. If `curl http://localhost:8000/health` fails, run the gateway
+`wslrelay`. If `curl http://localhost:8005/health` fails, run the gateway
 checks from inside the network instead (Phase 6).
 
 ---
@@ -247,8 +247,8 @@ audio-engine serving-contract version (ONNX, threshold, and preprocessing):
 
 ```powershell
 curl.exe --fail --silent --show-error -F "file=@$TMP\sample.wav" `
-  http://localhost:8000/analyze_pcg -o NUL
-$cacheMetrics = (Invoke-WebRequest http://localhost:8000/metrics).Content
+  http://localhost:8005/analyze_pcg -o NUL
+$cacheMetrics = (Invoke-WebRequest http://localhost:8005/metrics).Content
 if ($cacheMetrics -notmatch 'cardio_gateway_prediction_cache_total\{outcome="hit"\}\s+[1-9]') {
   throw "No Redis prediction-cache hit was recorded."
 }

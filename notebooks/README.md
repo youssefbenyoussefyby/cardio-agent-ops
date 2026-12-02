@@ -1,5 +1,8 @@
 # Colab workflow
 
+> **Deployable training is not in these notebooks.** The served model is trained from the WAV files with `services/audio-engine/src/train_benchmark.py` (2 kHz contract, official 3-fold protocol). The notebooks below read the 44.1 kHz `.data`/`.png` sidecars and are exploratory; models they export use the retired `mfcc_mean_std_26_v1` contract and are refused by the audio engine. Never score on test folds after training on the union of `train_kfold1..3`.
+
+
 ## Fast path to start training
 
 The full validation/report notebook is optional when speed matters. Notebook 02 now mounts Drive directly and checks exact-base triplets while preparing features; it does not run the full WAV/PNG corruption scan or create the long report.

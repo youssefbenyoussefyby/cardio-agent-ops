@@ -1,4 +1,8 @@
-"""Export the supplied Decision Tree joblib candidate to the service ONNX contract.
+"""LEGACY (contract mfcc_mean_std_26_v1, 44.1 kHz): the audio engine now serves
+mfcc_mean_std_26_2k_v2 and rejects artifacts from this tool. Train and export
+with services/audio-engine/src/train_benchmark.py instead. Kept for provenance.
+
+Export the supplied Decision Tree joblib candidate to the service ONNX contract.
 
 This preserves the source candidate and writes a matching ONNX/JSON pair beside it.
 The candidate remains exploratory; metadata does not establish an official protocol.

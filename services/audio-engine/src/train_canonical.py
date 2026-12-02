@@ -1,4 +1,10 @@
-"""Train and export an explicitly unselected 26-feature SVM candidate.
+"""LEGACY sidecar trainer: export an unselected 26-feature SVM candidate.
+
+LEGACY: the ``.data`` sidecars this script reads are 44.1 kHz MFCCs, i.e. the
+retired ``mfcc_mean_std_26_v1`` contract. Its artifacts are therefore stamped
+v1 and the audio engine (contract ``mfcc_mean_std_26_2k_v2``) refuses them;
+serving them would feed 2 kHz features to a model trained on 44.1 kHz ones.
+Train deployable models from WAV audio with ``src/train_benchmark.py``.
 
 Only ``train_kfold1..3`` are accepted.  This script never opens a test fold,
 does not tune parameters, and does not claim a model-selection result.  It uses
@@ -22,15 +28,19 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
 from src.preprocessor import (
-    FEATURE_CONTRACT_VERSION,
     FEATURE_NAMES,
-    HOP_LENGTH,
     N_FEATURES,
-    N_FFT,
     N_MFCC,
-    TARGET_SR,
     vectorize_mfcc_matrix,
 )
+
+# The sidecars were generated with the retired 44.1 kHz pipeline. These values
+# describe the inputs this script really trains on; they are deliberately not
+# the serving contract imported from the preprocessor.
+SIDECAR_CONTRACT_VERSION = "mfcc_mean_std_26_v1"
+SIDECAR_SAMPLE_RATE_HZ = 44_100
+SIDECAR_N_FFT = 2_048
+SIDECAR_HOP_LENGTH = 512
 
 TRAIN_FOLDERS = {"train_kfold1", "train_kfold2", "train_kfold3"}
 CLASS_TO_LABEL = {"normal": 0, "abnormal": 1}
@@ -258,7 +268,7 @@ def export_candidate(
         "model_version": digest[:12],
         "onnx_sha256": digest,
         "lifecycle": "candidate_unselected",
-        "feature_contract_version": FEATURE_CONTRACT_VERSION,
+        "feature_contract_version": SIDECAR_CONTRACT_VERSION,
         "input_type": "mfcc_vector",
         "n_features": N_FEATURES,
         "feature_names": list(FEATURE_NAMES),
@@ -287,10 +297,10 @@ def export_candidate(
             "incomplete_pairs_by_class": incomplete_by_class or {},
         },
         "preprocessing": {
-            "sample_rate_hz": TARGET_SR,
+            "sample_rate_hz": SIDECAR_SAMPLE_RATE_HZ,
             "n_mfcc": N_MFCC,
-            "n_fft": N_FFT,
-            "hop_length": HOP_LENGTH,
+            "n_fft": SIDECAR_N_FFT,
+            "hop_length": SIDECAR_HOP_LENGTH,
             "window_policy": "complete recording; no fixed crop or manual zero padding",
             "pcm_normalization": "SoundFile float32 decoding; integer PCM scaled by decoder",
             "peak_normalization": False,
@@ -298,9 +308,8 @@ def export_candidate(
             "mfcc_backend": "librosa.feature.mfcc; unspecified options use recorded Librosa defaults",
             "aggregation": "coefficient-wise mean then population std (ddof=0) over frames",
             "specification_note": (
-                "This matches the validated 44.1-kHz MFCC sidecars. A provided project "
-                "document excerpt also specifies 2-kHz resampling; reconcile that "
-                "requirement before any final model selection or production promotion."
+                "44.1-kHz MFCC sidecars (retired v1 contract). Not servable by the "
+                "2-kHz audio engine; use src/train_benchmark.py for deployable models."
             ),
         },
         "versions": {
@@ -326,7 +335,7 @@ def export_candidate(
     manifest_path.write_text(
         json.dumps(
             {
-                "feature_contract_version": FEATURE_CONTRACT_VERSION,
+                "feature_contract_version": SIDECAR_CONTRACT_VERSION,
                 "dataset_root_label": str(Path(dataset_root)),
                 "train_folder": train_folder,
                 "incomplete_pairs_by_class": incomplete_by_class or {},
@@ -359,7 +368,7 @@ def _log_candidate(
         mlflow.log_params(
             {
                 "candidate_id": CANDIDATE_ID,
-                "feature_contract_version": FEATURE_CONTRACT_VERSION,
+                "feature_contract_version": SIDECAR_CONTRACT_VERSION,
                 "train_folder": metadata["training"]["train_folder"],
                 "n_features": N_FEATURES,
                 **metadata["hyperparameters"],

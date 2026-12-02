@@ -1,12 +1,16 @@
 # Canonical ONNX lifecycle
 
-`services/audio-engine/src/train_canonical.py` fits an unselected `StandardScaler + SVC(RBF)` candidate from one named training fold and exports `cardio_model_26_candidate.onnx`. Its current candidate parameters are `C=1.0`, `gamma="scale"`, `class_weight="balanced"`, and `probability=True`, matching the common configuration reported by the exploratory 07.5 comparison under ROC-AUC. This is still a candidate configuration, not an officially confirmed final selection. The ONNX embeds the scaler and classifier, requires float32 input `mfcc_vector` with shape `[None, 26]`, and verifies ONNX Runtime/sklearn parity on training examples as a conversion check. The metadata records feature names/configuration, versions, hashes, incomplete sidecar counts, and that no test fold was used.
+**Deployed path:** `services/audio-engine/src/train_benchmark.py` exports `models/cardio_model_26.{onnx,json}` (the recall-selected model) and `models/variants/{svm_rbf,decision_tree}/`. Each ONNX embeds `StandardScaler` + classifier, takes float32 `mfcc_vector [None, 26]`, passes a sklearn↔ONNX parity check on 512 rows, and its metadata records the contract version, threshold, 3-fold metrics and SHA-256. See [model-selection.md](model-selection.md).
+
+**Legacy path:** `services/audio-engine/src/train_canonical.py` fits an unselected `StandardScaler + SVC(RBF)` candidate on the 44.1 kHz `.data` sidecars of one training fold and exports `cardio_model_26_candidate.onnx`, stamped `mfcc_mean_std_26_v1`, which the engine refuses. Its current candidate parameters are `C=1.0`, `gamma="scale"`, `class_weight="balanced"`, and `probability=True`, matching the common configuration reported by the exploratory 07.5 comparison under ROC-AUC. This is still a candidate configuration, not an officially confirmed final selection. The ONNX embeds the scaler and classifier, requires float32 input `mfcc_vector` with shape `[None, 26]`, and verifies ONNX Runtime/sklearn parity on training examples as a conversion check. The metadata records feature names/configuration, versions, hashes, incomplete sidecar counts, and that no test fold was used.
 
 Notebook 08 invokes this script; Notebook 12 checks candidate graph/metadata without promotion. The old Notebook 11 exporter has been archived because it wrote a 29-feature model to the legacy production path and used test examples for parity.
 
-No final 26-feature ONNX currently exists in this checkout. The production path `models/cardio_model_26.onnx` stays absent until the sample-rate conflict, official fold protocol, train-only validation/OOF process, and model-selection criterion are resolved and a permitted real-data selection/refit is completed. The old `models/cardio_model.onnx` is byte-preserved and must not be used as fallback.
+`models/cardio_model_26.onnx` is the selected 2 kHz SVM-RBF. The old `models/cardio_model.onnx` (29 features) is byte-preserved and must not be used as fallback.
 
-## Exploratory SVM / Decision Tree comparison
+## Exploratory SVM / Decision Tree comparison (legacy v1 variants)
+
+> The plain `docker compose up` stack now loads `models/variants/{svm_rbf,decision_tree}` directly. The overlay below serves the older v1 artifacts and only works with a v1 audio engine.
 
 The upload UI can compare two 26-feature candidates: `svm_rbf` and `decision_tree`. The Decision Tree source metadata confirms 13 MFCC means plus 13 standard deviations (`ddof=0`), but does not record all training-time audio preprocessing settings; its metadata preserves that limitation. Both variants remain exploratory and neither is promoted as the official model by this selector.
 

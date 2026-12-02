@@ -5,7 +5,7 @@ built and running today, and separates that from what is scaffolded or still
 planned. For step-by-step local setup see [DEVOPS_GUIDE.md](DEVOPS_GUIDE.md);
 for the original project brief see [Context.MD](Context.MD).
 
-> **ML migration status: PARTIAL.** Sections below describing the old 2000-Hz/29-feature SVM and threshold are historical. The canonical source path now uses a sidecar-aligned 26-feature contract at 44.1 kHz, but the project brief excerpt says 2 kHz; reconcile this with the official fold/validation protocol and selection metric before final training. No production 26-feature model has been exported. See [docs/feature-contract-26.md](docs/feature-contract-26.md).
+> **ML status (2026-12-02):** the audio engine serves a 2 kHz, 26-feature SVM-RBF (`mfcc_mean_std_26_2k_v2`) selected on the official 3-fold protocol: test recall 0.817 ± 0.019, specificity 0.840 ± 0.004. Sections below describing the old 29-feature SVM are historical. See [docs/feature-contract-26.md](docs/feature-contract-26.md) and [AUDIT_AND_PLAN.md](AUDIT_AND_PLAN.md).
 
 **Last updated:** 2026-11-26
 

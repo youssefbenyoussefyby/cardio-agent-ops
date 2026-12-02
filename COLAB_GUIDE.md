@@ -20,7 +20,7 @@ It checks the six `train_kfold1..3` / `test_kfold1..3` directories and their `no
 4. In `03_baseline_models.ipynb`, upload the ZIP and enter the same training and test directory names, then run the baseline cell. Results are exploratory; no official fold pairing is inferred.
 5. Use `01_dataset_validation.ipynb` later if you need the full missing/corrupt/duplicate/overlap report. Wait for the PDF protocol before formal tuning, fold aggregation, ensemble selection, and final evaluation in notebooks 04–08.
 
-The official fold protocol and model-selection rules remain unknown. No fold pair is preselected: the exploratory notebook requires you to choose the exact directories. Since notebook 02 uses supplied MFCC and Mel sidecars, it does not impose a WAV window size. No training results are claimed until you run the Colab notebooks.
+**Update:** the fold protocol and selection rule are now fixed (train on `train_kfoldK`, score once on `test_kfoldK`; select on pathological recall) and implemented in `services/audio-engine/src/train_benchmark.py`; see [docs/model-selection.md](docs/model-selection.md). The notebooks below remain exploratory and use the 44.1 kHz sidecars, whose models the engine cannot serve. Historical note: No fold pair is preselected: the exploratory notebook requires you to choose the exact directories. Since notebook 02 uses supplied MFCC and Mel sidecars, it does not impose a WAV window size. No training results are claimed until you run the Colab notebooks.
 
 ## MLflow and outputs
 

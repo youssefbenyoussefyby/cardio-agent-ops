@@ -1,7 +1,7 @@
-# Canonical preprocessing contract
+# Preprocessing contract
 
-The shared implementation is [`services/audio-engine/src/preprocessor.py`](../services/audio-engine/src/preprocessor.py). Both Audio Engine inference and canonical candidate training call its `vectorize_mfcc_matrix` function. WAV inference decodes through SoundFile to float32, averages channels after PCM scaling, resamples with Librosa, extracts 13 MFCCs, then concatenates coefficient-wise frame means and population standard deviations (`ddof=0`). The model vector is exactly 26 float32 values; diagnostics such as RMS/ZCR are separate. There is no peak normalization or fixed-duration crop/pad.
+The shared implementation is [`services/audio-engine/src/preprocessor.py`](../services/audio-engine/src/preprocessor.py) (`prepare_signal`). It is used for both training (`src/train_benchmark.py`, from the WAV files) and inference, so the two cannot drift.
 
-The candidate follows validated sidecars generated at 44.1 kHz with Librosa defaults (`n_fft=2048`, `hop_length=512`). A supplied project-document excerpt also requires 2-kHz resampling. This conflict is unresolved; the implementation is sidecar-aligned, not yet confirmed as the official project preprocessing. Do not promote the candidate until the authoritative requirement is confirmed.
+Contract `mfcc_mean_std_26_2k_v2`: decode → mono → resample to **2000 Hz** → Butterworth band-pass **25–400 Hz** → peak-normalise → 13 MFCCs (mel bank of 64 bands over 20–1000 Hz, `n_fft=256`, `hop=32`) → coefficient means then population standard deviations = 26 float32 values over the complete recording. Full table: [feature-contract-26.md](feature-contract-26.md).
 
-Training loads existing `.data` sidecars with `np.load(..., allow_pickle=False)` and requires a finite `(13, frames)` array. It does not regenerate or modify sidecars, WAVs, or PNGs. See [migration status and gates](feature-contract-26.md).
+The `.data` sidecars in the Drive dataset were generated with the retired 44.1 kHz pipeline (`mfcc_mean_std_26_v1`). They are used only by the legacy exploratory notebooks and `src/train_canonical.py`; models trained on them cannot be served.

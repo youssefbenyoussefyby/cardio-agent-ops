@@ -1,9 +1,22 @@
 """Canonical 26-value MFCC contract shared by model training and inference.
 
-The input contract follows the validated ``.data`` sidecars: mono audio at
-44.1 kHz, 13 Librosa MFCCs (2048 FFT / 512 hop defaults), then coefficient-wise
-mean and population standard deviation over all frames.  No fixed-duration
-window, peak normalization, or handcrafted features are part of this vector.
+Contract ``mfcc_mean_std_26_2k_v2`` (the project brief mandates 2000 Hz):
+
+1. decode the WAV to mono float32 (SoundFile; integer PCM scaled by the decoder);
+2. resample to **2000 Hz**. The PCG recordings are natively 2 kHz (PhysioNet)
+   or 4 kHz (PASCAL), so nothing above 1 kHz is lost;
+3. 4th-order Butterworth band-pass **25-400 Hz** (zero-phase), the band of
+   S1/S2 and most murmurs, which also removes DC drift and hiss;
+4. peak-normalise to [-1, 1] so recording gain does not shift the MFCCs;
+5. 13 MFCCs from a 64-band mel filterbank limited to **20-1000 Hz**
+   (``n_fft=256`` = 128 ms, ``hop=32`` = 16 ms);
+6. coefficient-wise mean, then population standard deviation (ddof=0), over
+   all frames of the complete recording: 26 float32 values.
+
+The previous ``mfcc_mean_std_26_v1`` contract computed MFCCs at 44.1 kHz with a
+mel bank up to 22 kHz. For 2-4 kHz source audio most of those bands are empty,
+so the coefficients encoded each device's bandwidth rather than the heart
+sounds. Models trained on v1 are rejected by the audio engine.
 """
 
 from __future__ import annotations
@@ -13,14 +26,36 @@ from typing import Any
 
 import numpy as np
 
-FEATURE_CONTRACT_VERSION = "mfcc_mean_std_26_v1"
-TARGET_SR = 44_100
+FEATURE_CONTRACT_VERSION = "mfcc_mean_std_26_2k_v2"
+TARGET_SR = 2_000
 WINDOW_SECONDS: None = None  # The complete recording is used; no crop or pad.
 N_MFCC = 13
-N_MELS = 128  # Librosa MFCC default; retained for contract reporting.
-N_FFT = 2_048
-HOP_LENGTH = 512
+N_MELS = 64
+N_FFT = 256
+HOP_LENGTH = 32
+FMIN_HZ = 20.0
+FMAX_HZ = 1_000.0
+BANDPASS_HZ = (25.0, 400.0)
+BANDPASS_ORDER = 4
+PEAK_NORMALIZATION = True
 N_FEATURES = 2 * N_MFCC
+
+# Written into model metadata and reported by the audio engine's /model route.
+PREPROCESSING_CONTRACT: dict[str, Any] = {
+    "feature_contract_version": FEATURE_CONTRACT_VERSION,
+    "target_sample_rate_hz": TARGET_SR,
+    "bandpass_hz": list(BANDPASS_HZ),
+    "bandpass_order": BANDPASS_ORDER,
+    "peak_normalization": PEAK_NORMALIZATION,
+    "n_mfcc": N_MFCC,
+    "n_mels": N_MELS,
+    "n_fft": N_FFT,
+    "hop_length": HOP_LENGTH,
+    "fmin_hz": FMIN_HZ,
+    "fmax_hz": FMAX_HZ,
+    "window_policy": "complete recording; no fixed crop or padding",
+    "aggregation": "coefficient-wise mean then population std (ddof=0) over frames",
+}
 FEATURE_NAMES = tuple(
     [f"mfcc_{index}_mean" for index in range(1, N_MFCC + 1)]
     + [f"mfcc_{index}_std" for index in range(1, N_MFCC + 1)]
@@ -36,7 +71,7 @@ class FeatureContractError(ValueError):
 
 
 def normalize_signal(signal: np.ndarray) -> np.ndarray:
-    """Legacy peak-normalization helper; not used by the canonical pipeline."""
+    """Peak-normalise to [-1, 1] (step 4 of the contract); silence is returned unchanged."""
     values = np.asarray(signal, dtype=np.float32)
     peak = float(np.max(np.abs(values))) if values.size else 0.0
     return values if peak == 0.0 else values / peak
@@ -126,6 +161,26 @@ def resample_signal(
     return resampled
 
 
+def bandpass_filter(signal: np.ndarray, sr: int = TARGET_SR) -> np.ndarray:
+    """Zero-phase Butterworth band-pass over ``BANDPASS_HZ``.
+
+    Very short signals use a reduced filter padding so ``sosfiltfilt`` never
+    fails; such clips carry almost no information either way.
+    """
+    from scipy.signal import butter, sosfiltfilt
+
+    values = np.asarray(signal, dtype=np.float64)
+    if values.ndim != 1 or values.size == 0 or not np.isfinite(values).all():
+        raise ValueError("Band-pass filtering requires a non-empty finite mono signal")
+    sos = butter(BANDPASS_ORDER, BANDPASS_HZ, btype="band", fs=int(sr), output="sos")
+    default_padlen = 3 * (2 * len(sos) + 1)
+    padlen = min(default_padlen, values.size - 1)
+    if padlen < 1:
+        return values.astype(np.float32)
+    filtered = sosfiltfilt(sos, values, padlen=padlen)
+    return filtered.astype(np.float32)
+
+
 def validate_mfcc_matrix(mfcc: np.ndarray) -> np.ndarray:
     """Validate a sidecar/extractor result as exactly (13, frames)."""
     values = np.asarray(mfcc, dtype=np.float32)
@@ -172,6 +227,9 @@ def extract_mfcc_matrix(
         n_mfcc=N_MFCC,
         n_fft=N_FFT,
         hop_length=HOP_LENGTH,
+        n_mels=N_MELS,
+        fmin=FMIN_HZ,
+        fmax=FMAX_HZ,
     ).astype(np.float32)
     return validate_mfcc_matrix(mfcc)
 
@@ -227,10 +285,17 @@ def resize_spectrogram(
     return np.asarray(spec)[yi][:, xi].astype(np.float32)
 
 
+def condition_signal(raw_mono: np.ndarray, orig_sr: int) -> np.ndarray:
+    """Steps 2-4 of the contract: resample to 2 kHz, band-pass, peak-normalise."""
+    signal = resample_signal(raw_mono, orig_sr, target_sr=TARGET_SR)
+    signal = bandpass_filter(signal, sr=TARGET_SR)
+    return normalize_signal(signal) if PEAK_NORMALIZATION else signal
+
+
 def prepare_signal(payload: bytes) -> dict[str, Any]:
     """Decode a WAV and apply the shared preprocessing used for 26-feature ML."""
     raw_mono, orig_sr = load_wav_bytes(payload)
-    signal = resample_signal(raw_mono, orig_sr, target_sr=TARGET_SR)
+    signal = condition_signal(raw_mono, orig_sr)
     mfcc_matrix = extract_mfcc_matrix(signal, sr=TARGET_SR)
     mfcc_vector = vectorize_mfcc_matrix(mfcc_matrix)
     return {

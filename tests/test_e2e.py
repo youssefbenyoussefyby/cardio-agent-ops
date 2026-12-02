@@ -39,11 +39,11 @@ def _make_acoustic_payload(
         "algorithm": "svm_rbf",
         "model_sha256": model_sha256,
         "threshold": threshold,
-        "sampling_rate_hz": 44_100,
+        "sampling_rate_hz": 2_000,
         "window_seconds": None,
         "inference_ms": 12.4,
         "preprocessing": {
-            "target_sample_rate_hz": 44_100,
+            "target_sample_rate_hz": 2_000,
             "window_seconds": None,
             "n_mfcc": 13,
             "n_fft": 2048,
@@ -174,7 +174,7 @@ def test_full_pipeline_normal_prediction(
     assert data["filename"] == "normal_pcg.wav"
     assert data["file_size_bytes"] == len(valid_wav_bytes)
     assert data["audio_format"] == "WAV"
-    assert data["sampling_rate_target_hz"] == 44_100
+    assert data["sampling_rate_target_hz"] == 2_000
     assert data["acoustic_result"]["predicted_class"] == "normal"
     assert data["acoustic_result"]["pathological_probability"] == pytest.approx(0.09)
     assert data["explanation"] == orch_payload["explanation"]

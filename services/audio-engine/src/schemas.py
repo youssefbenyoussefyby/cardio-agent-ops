@@ -23,7 +23,7 @@ class AcousticInferenceResponse(BaseModel):
     threshold: Optional[float] = Field(
         default=None, description="Operating point applied to pathological_probability"
     )
-    sampling_rate_hz: int = 44_100
+    sampling_rate_hz: int = 2_000
     window_seconds: Optional[float] = None
     inference_ms: float
     preprocessing: Dict[str, Any] = Field(default_factory=dict)

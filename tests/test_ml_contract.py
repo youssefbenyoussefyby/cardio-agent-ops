@@ -49,4 +49,19 @@ def test_preserved_model_is_marked_legacy_and_still_hash_valid():
 
 def test_canonical_preprocessor_contract_is_26():
     assert N_FEATURES == 26
-    assert FEATURE_CONTRACT_VERSION == "mfcc_mean_std_26_v1"
+    assert FEATURE_CONTRACT_VERSION == "mfcc_mean_std_26_2k_v2"
+
+
+def test_committed_deployed_model_matches_contract_and_hash():
+    """The model mounted by docker-compose (./models) is the one CI and serving check."""
+    onnx_path = ROOT / "models" / "cardio_model_26.onnx"
+    meta_path = ROOT / "models" / "cardio_model_26.json"
+    assert onnx_path.is_file() and meta_path.is_file()
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["feature_contract_version"] == FEATURE_CONTRACT_VERSION
+    assert meta["n_features"] == N_FEATURES
+    assert meta["class_names"] == ["normal", "pathological"]
+    assert 0.0 < float(meta["threshold"]) < 1.0
+    assert _sha256(onnx_path) == meta["onnx_sha256"]
+    engine = AudioEngine(onnx_path, meta_path, load_variants=False)
+    assert engine.loaded

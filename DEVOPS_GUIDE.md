@@ -66,7 +66,7 @@ python promote.py --run-id <winner-run-id> --verify  # sha256 gate
 ## 4. Check readiness and send an audio file
 
 ```powershell
-Invoke-RestMethod http://localhost:8000/health
+Invoke-RestMethod http://localhost:8005/health
 Invoke-RestMethod http://localhost:8001/health
 Invoke-RestMethod http://localhost:8001/model
 Invoke-RestMethod http://localhost:8002/health
@@ -74,10 +74,10 @@ Invoke-RestMethod http://localhost:8003/health
 Invoke-RestMethod http://localhost:6333/readyz
 ```
 
-Open `http://localhost:8000` and upload a WAV. Or call the API directly:
+Open `http://localhost:8005` and upload a WAV. Or call the API directly:
 
 ```powershell
-curl.exe -F "file=@C:\path\to\recording.wav" http://localhost:8000/analyze_pcg
+curl.exe -F "file=@C:\path\to\recording.wav" http://localhost:8005/analyze_pcg
 ```
 
 Ingest an approved, text-based PDF guideline. The title is required; URL and version are optional citation metadata:
@@ -264,12 +264,15 @@ starting Uvicorn:
 $env:MLFLOW_TRACKING_URI = "http://127.0.0.1:5000"
 ```
 
-From `services/audio-engine`, run `python -m src.train --sklearn-only --n-per-class 32`
-to record synthetic-data benchmark runs in `models_synthetic` (the legacy
-trainer refuses to write into `cardio/models` without `--force`, so it cannot
-overwrite the deployment).
+To retrain on the real dataset, fetch it once with
+`python tools/fetch_dataset.py --out data/dset` (WAVs + `folds.csv`, gitignored),
+then from `services/audio-engine` run
+`python -m src.train_benchmark --dataset ../../data/dset --export-dir ../../models --report ../../models/benchmark_report.json`.
+It benchmarks Decision Tree and RBF-SVM on the official 3-fold protocol and
+exports the recall-selected winner to `models/cardio_model_26.*` (both models
+also go to `models/variants/<name>/`).
 Successful inference requests appear under `audio-engine-inference`; benchmark
-runs appear under `audio-engine-benchmark`. The RAG engine records PDF indexing
+runs appear under `audio-benchmark`. The RAG engine records PDF indexing
 and retrieval metrics under `cardio-rag`; the orchestrator records model,
 retrieval status, citation counts, token counts, latency, graph mode, audit
 status (`approved`/`rejected`), revision count, and analyst severity band under
@@ -283,8 +286,8 @@ Named volumes preserve Qdrant, MLflow, uploaded-file state, and the FastEmbed mo
 
 Useful local interfaces:
 
-- App/API: `http://localhost:8000`
-- API schema: `http://localhost:8000/docs`
+- App/API: `http://localhost:8005`
+- API schema: `http://localhost:8005/docs`
 - Audio-engine schema: `http://localhost:8001/docs`
 - RAG API schema: `http://localhost:8003/docs`
 - MLflow: `http://localhost:5000`

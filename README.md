@@ -1,6 +1,6 @@
 # CardioAgent-Ops
 
-> **ML contract migration status: PARTIAL.** The source contract is MFCC mean + population standard deviation, exactly 26 float32 values. The Audio Engine and Compose require `models/cardio_model_26.onnx`; no real-data artifact has been trained/exported because the dataset is absent in this checkout. The implementation follows validated 44.1-kHz `.data` sidecars, while a supplied project-document excerpt specifies 2 kHz; reconcile that discrepancy, the official fold/validation procedure, and the selection metric before final training or promotion. The committed `models/cardio_model.onnx` is a preserved historical 29-feature artifact, marked `legacy_29`, and is not a fallback. Existing sections below that describe the previous 2-kHz/29-feature release are historical documentation, not the current source contract. See [docs/feature-contract-26.md](docs/feature-contract-26.md) and [MODEL_REPLACEMENT_GUIDE.md](MODEL_REPLACEMENT_GUIDE.md).
+> **ML status:** the audio engine serves a 2 kHz, 26-feature RBF-SVM selected on the official 3-fold protocol (test recall 0.817 ± 0.019, specificity 0.840 ± 0.004). See [docs/feature-contract-26.md](docs/feature-contract-26.md) and [AUDIT_AND_PLAN.md](AUDIT_AND_PLAN.md) for the audit, results and remaining plan (deep models, LLM fine-tuning, RAG evaluation).
 
 End-to-end containerized MLOps pipeline for heart-sound (phonocardiogram / PCG) classification with ONNX Runtime inference, Redis prediction caching, Qdrant guideline RAG, LangGraph multi-agent clinical explanations, and Prometheus/Grafana/MLflow observability.
 
@@ -37,11 +37,11 @@ End-to-end containerized MLOps pipeline for heart-sound (phonocardiogram / PCG) 
 
 ## Overview
 
-CardioAgent-Ops combines acoustic machine learning, retrieval-augmented generation (RAG), and multi-agent guardrails inside a single Docker Compose stack. A user or client submits a `.wav` phonocardiogram (PCG) recording through the FastAPI gateway (`api-gateway`), which validates the RIFF/WAVE payload, checks a version-isolated Redis prediction cache, and routes uncached audio to the `audio-engine` microservice for deterministic 44.1 kHz preprocessing under the canonical source contract and ONNX Runtime classification (`normal` vs. `pathological`).
+CardioAgent-Ops combines acoustic machine learning, retrieval-augmented generation (RAG), and multi-agent guardrails inside a single Docker Compose stack. A user or client submits a `.wav` phonocardiogram (PCG) recording through the FastAPI gateway (`api-gateway`), which validates the RIFF/WAVE payload, checks a version-isolated Redis prediction cache, and routes uncached audio to the `audio-engine` microservice for deterministic 2 kHz preprocessing (band-pass 25–400 Hz, 26 MFCC mean/std features) and ONNX Runtime classification (`normal` vs. `pathological`).
 
 Once an acoustic prediction is produced, `api-gateway` forwards the structured inference output to `agent-orchestrator`, a LangGraph `StateGraph` service running three sequential agents: **Analyst** (deterministic severity-band triage), **Cardiologist** (guideline retrieval from `rag-engine` backed by Qdrant, then an OpenAI-compatible chat call), and **Auditor** (deterministic safety guardrails with a bounded revision loop). The provider is configurable for local Ollama, vLLM, or hosted Groq. The optional Ollama container is wired, but the medically fine-tuned quantized model artifact remains pending the ML phase. If an LLM or Qdrant is unavailable, the gateway still returns the ONNX prediction with a clear unavailable status.
 
-For MLOps governance and reproducibility, the deployed ONNX model (`models/cardio_model.onnx`) and its contract (`models/cardio_model.json`) are mounted read-only into `audio-engine` rather than baked into Docker images, enforced at startup via SHA-256 provenance checking (`MODEL_SHA256_ENFORCE=1`). Operational metrics and experiment traces flow to Prometheus, Grafana, and MLflow, while GitHub Actions validates tests, ONNX contract provenance, and full Compose end-to-end execution on every push and pull request.
+For MLOps governance and reproducibility, the deployed ONNX model (`models/cardio_model_26.onnx`) and its contract (`models/cardio_model_26.json`) are mounted read-only into `audio-engine` rather than baked into Docker images. At startup the engine refuses any model whose SHA-256, feature contract version or input shape does not match its metadata. Operational metrics and experiment traces flow to Prometheus, Grafana, and MLflow, while GitHub Actions validates tests, ONNX contract provenance, and full Compose end-to-end execution on every push and pull request.
 
 ---
 
@@ -87,6 +87,7 @@ flowchart TD
 ### Prerequisites
 
 - Docker Engine & Docker Compose v2 (`docker compose`)
+- **Python 3.11** for running tests or training locally (pinned in `.python-version`). Python 3.13 cannot install the pinned dependencies: `mlflow-skinny==2.11.3` requires protobuf < 5, which forces a `grpcio-tools` release that has no 3.13 wheel. With `uv`: `uv venv --python 3.11 && uv pip install -r requirements-dev.txt`.
 - A local, registered Ollama model for explanations (pending the ML artifact). Groq is an optional hosted fallback; the ONNX prediction path works without either LLM.
 
 ### 1. Clone and configure environment
@@ -122,14 +123,14 @@ docker compose --profile local-llm up -d
 
 ### 3. Open the UI or call the API
 
-- **Upload UI:** Open [http://localhost:8000](http://localhost:8000) and upload a `.wav` PCG recording.
+- **Upload UI:** Open [http://localhost:8005](http://localhost:8005) and upload a `.wav` PCG recording.
 - **API request:**
 
 ```bash
-curl -F "file=@sample.wav" http://localhost:8000/analyze_pcg
+curl -F "file=@sample.wav" http://localhost:8005/analyze_pcg
 ```
 
-- **Swagger / OpenAPI docs:** `http://localhost:8000/docs` (`api-gateway`), `http://localhost:8001/docs` (`audio-engine`), `http://localhost:8003/docs` (`rag-engine`).
+- **Swagger / OpenAPI docs:** `http://localhost:8005/docs` (`api-gateway`), `http://localhost:8001/docs` (`audio-engine`), `http://localhost:8003/docs` (`rag-engine`).
 
 ---
 
@@ -138,7 +139,7 @@ curl -F "file=@sample.wav" http://localhost:8000/analyze_pcg
 | Service | Port | Description | Tech |
 |---|---|---|---|
 | `api-gateway` | `8000` | Public entry point, upload UI (`/`), RIFF/WAVE validation, upload persistence, Redis cache lookup, downstream orchestration (`/analyze_pcg`, `/api/gateway/audio`) | Python 3.11, FastAPI, Uvicorn, `httpx`, `redis.asyncio` |
-| `audio-engine` | `8001` | 44.1 kHz preprocessing, 26-D MFCC mean/std contract, ONNX Runtime inference with shape and SHA-256 validation (`/analyze`, `/infer`, `/model`, `/benchmark`) | Python 3.11, FastAPI, ONNX Runtime, NumPy, SciPy, Librosa |
+| `audio-engine` | `8001` | 2 kHz preprocessing, 26-D MFCC mean/std contract (`mfcc_mean_std_26_2k_v2`), ONNX Runtime inference with shape and SHA-256 validation (`/analyze`, `/infer`, `/model`, `/benchmark`) | Python 3.11, FastAPI, ONNX Runtime, NumPy, SciPy, Librosa |
 | `agent-orchestrator` | `8002` | Multi-agent clinical explanation chain (`Analyst -> Cardiologist -> Auditor`) with bounded revision guardrails and configurable Ollama/vLLM/Groq provider (`/explain`, `/health`) | Python 3.11, FastAPI, LangGraph, LangChain Core, Pydantic, `httpx` |
 | `ollama` | `11434` internal | Optional local LLM server, enabled with Compose profile `local-llm`; user-supplied GGUF model only | Official `ollama/ollama` image |
 | `rag-engine` | `8003` | Text-based PDF guideline ingestion, page-aware chunking, local FastEmbed embedding, Qdrant indexing & retrieval (`/documents`, `/retrieve`) | Python 3.11, FastAPI, FastEmbed, `pypdf`, `langchain-text-splitters`, `qdrant-client` |
@@ -171,32 +172,28 @@ For full step-by-step Colab instructions (Drive paths, GPU usage, MLflow setup, 
 
 ## Model Details
 
-The currently deployed model in [`models/`](models/) is exported from the real PCG benchmark and mounted read-only into `audio-engine` (`./models:/app/models:ro`):
+The deployed model in [`models/`](models/) is mounted read-only into `audio-engine` (`./models:/app/models:ro`). It was trained and selected by [`services/audio-engine/src/train_benchmark.py`](services/audio-engine/src/train_benchmark.py) on the official 3-fold protocol (3,783 recordings: PhysioNet/CinC 2016 sets a–f + PASCAL). Full results, including a 44.1 kHz control run and per-source recall, are in [`models/benchmark_report.json`](models/benchmark_report.json) and [AUDIT_AND_PLAN.md §8](AUDIT_AND_PLAN.md#8-runtime-verification).
 
 | Property | Value |
 |---|---|
-| **Candidate / Algorithm** | `tp3_svm_c2` (`svm_rbf`, source `TP3`) |
-| **Hyperparameters** | `kernel="rbf"`, `C=2.0`, `gamma="scale"`, `probability=True`, `class_weight="balanced"` |
-| **Input Contract** | `mfcc_vector` — shape `[None, 29]` (`float32`) |
-| **Output Contract** | `probabilities` — shape `[None, 2]` (`output_type: "probs"`, `class_names: ["normal", "pathological"]`) |
-| **Operating Threshold** | `0.29` (applied to `pathological_probability`, index 1) |
-| **Selection Rule** | Highest 3-fold mean ROC-AUC (`0.9128 ± 0.0048`), with threshold tuned on out-of-fold predictions to target `0.80` pathological recall *(note: Colab notebooks `04`/`07` and `src/benchmark.py` rank by `recall_pathological` first)* |
-| **Reported Metrics** | `pathological_recall`: `0.8002`, `pathological_precision`: `0.5977`, `specificity`: `0.8421`, CV `roc_auc_mean`: `0.9128` (`std`: `0.0048`), CV `recall_mean`: `0.7886`, CV `precision_mean`: `0.5996` |
-| **ONNX Parity** | `max_abs_diff`: `1.253e-5`, `decision_agreement`: `1.0` |
-| **ONNX SHA-256** | `d58de19afabd8fafbee57e761c17b09220782b57768e61b87e09aaefa5e64c79` |
+| **Algorithm** | `svm_rbf`: `StandardScaler` → `SVC(kernel="rbf", C=3.0, gamma=0.1, class_weight="balanced")`, embedded in ONNX |
+| **Input Contract** | `mfcc_vector`, shape `[None, 26]` (`float32`), contract `mfcc_mean_std_26_2k_v2` |
+| **Output Contract** | `probabilities`, shape `[None, 2]`, `class_names: ["normal", "pathological"]` |
+| **Operating Threshold** | `0.278`: best specificity at out-of-fold recall ≥ 0.80 (computed on training data only) |
+| **Selection Rule** | Highest mean pathological recall over the 3 test folds; near-ties (±0.02) go to specificity |
+| **3-fold test metrics** | recall `0.817 ± 0.019`, specificity `0.840 ± 0.004`, precision `0.600 ± 0.009`, F1 `0.692 ± 0.011`, ROC-AUC `0.912 ± 0.002` |
+| **Variants** | `models/variants/{svm_rbf,decision_tree}/` (Decision Tree: recall `0.772`, specificity `0.746`) |
+| **ONNX** | opset 17; sklearn↔ONNX parity checked on 512 rows; SHA-256 recorded in `cardio_model_26.json` |
 
-### Preprocessing & 29 Features
+`models/cardio_model.onnx` (29 features, `legacy_29`) is the historical model, preserved for provenance and never served.
 
-Every recording passes through [`services/audio-engine/src/preprocessor.py`](services/audio-engine/src/preprocessor.py):
+### Preprocessing & 26 Features
 
-- **Audio conditioning:** WAV decode → mono `float32` → resample to `target_sr=2000` Hz → peak normalize to `[-1.0, 1.0]` → pad/truncate to `window_seconds=2.0` (`4000` samples)
-- **STFT / MFCC parameters:** `n_fft=256`, `hop_length=64`, `n_mfcc=13`
-- **29 tabular features (in exact order):**
-  1. `mfcc_0_mean` through `mfcc_12_mean` (13 values)
-  2. `mfcc_0_std` through `mfcc_12_std` (13 values)
-  3. `zcr` (zero-crossing rate)
-  4. `rms` (root-mean-square energy)
-  5. `spectral_centroid`
+Every recording passes through [`services/audio-engine/src/preprocessor.py`](services/audio-engine/src/preprocessor.py). Details are in [docs/feature-contract-26.md](docs/feature-contract-26.md).
+
+- **Audio conditioning:** WAV decode → mono `float32` → resample to **2000 Hz** → Butterworth band-pass **25–400 Hz** → peak-normalise to `[-1, 1]`. The complete recording is used, with no crop or padding.
+- **MFCC:** 13 coefficients, mel bank 64 bands over 20–1000 Hz, `n_fft=256`, `hop_length=32`.
+- **26 features:** `mfcc_1_mean … mfcc_13_mean`, then `mfcc_1_std … mfcc_13_std` (population std).
 
 ### Provenance Enforcement
 
@@ -335,7 +332,7 @@ There are **9 test files** (`66` collected tests in total; configured via `pytes
 
 ## Model Replacement
 
-Because `models/cardio_model.onnx` and `models/cardio_model.json` are mounted at runtime (`./models:/app/models:ro`) instead of baked into Docker images, you can upgrade or roll back the classifier without rebuilding service images. You can also test alternative models side-by-side using [`docker-compose.variant.yml`](docker-compose.variant.yml).
+Because `models/cardio_model_26.onnx` and `models/cardio_model_26.json` (plus `models/variants/`) are mounted at runtime (`./models:/app/models:ro`) instead of baked into Docker images, you can upgrade or roll back the classifier without rebuilding service images. You can also test alternative models side-by-side using [`docker-compose.variant.yml`](docker-compose.variant.yml).
 
 See **[MODEL_REPLACEMENT_GUIDE.md](MODEL_REPLACEMENT_GUIDE.md)** for the full replacement, SHA-256 verification, metadata schema, rollback, and CI contract workflow.
 
@@ -390,10 +387,12 @@ cardio/
 │   └── prometheus/prometheus.yml
 ├── guidelines/                          # Local placeholder for guideline PDFs
 ├── models/                              # Tracked ONNX artifact mounted into audio-engine
-│   ├── benchmark_report.json
+│   ├── benchmark_report.json            # 3-fold benchmark of the deployed contract (+ 44.1 kHz control)
+│   ├── benchmark_report_legacy_29.json  # report of the historical 29-feature model
 │   ├── cardio_model.example.json
-│   ├── cardio_model.json
-│   ├── cardio_model.onnx
+│   ├── cardio_model_26.{onnx,json}      # served model (selected SVM-RBF, 2 kHz contract)
+│   ├── cardio_model.{onnx,json}         # historical 29-feature model, never served
+│   ├── variants/{svm_rbf,decision_tree}/ # both benchmarked models, selectable per request
 │   └── llm/README.md                     # GGUF registration after ML phase
 ├── models_variants/                     # Optional git-ignored variant mounts
 ├── notebooks/                           # 8 canonical Colab notebooks; 09–12 are guarded legacy files
@@ -421,7 +420,7 @@ cardio/
 │   │   ├── Dockerfile
 │   │   ├── requirements.txt
 │   │   ├── requirements-train.txt
-│   │   └── src/{benchmark.py,dataset.py,dl_models.py,inference.py,inference_server.py,metrics.py,preprocessor.py,schemas.py,train.py}
+│   │   └── src/{dl_models.py,inference.py,inference_server.py,metrics.py,preprocessor.py,schemas.py,selection.py,train_benchmark.py,train_canonical.py}
 │   ├── llm-finetuning/                  # Configurable QLoRA adapter training (not yet run)
 │   │   ├── README.md
 │   │   ├── train_qlora.py
@@ -471,7 +470,7 @@ cardio/
    docker compose config --quiet
    python -m pytest tests/ -v
    ```
-4. If updating `models/cardio_model.onnx`, always regenerate and commit the matching `models/cardio_model.json` (including updated `onnx_sha256` and `threshold`) — see [MODEL_REPLACEMENT_GUIDE.md](MODEL_REPLACEMENT_GUIDE.md).
+4. If updating `models/cardio_model_26.onnx`, regenerate it with `src/train_benchmark.py` and commit the matching `models/cardio_model_26.json` (including updated `onnx_sha256` and `threshold`) — see [MODEL_REPLACEMENT_GUIDE.md](MODEL_REPLACEMENT_GUIDE.md).
 5. Open a pull request against `main` or `master`. All three CI validation jobs (`tests`, `ml-contract`, `compose-smoke`) must pass before merging.
 
 ---
