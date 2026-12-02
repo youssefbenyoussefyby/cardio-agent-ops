@@ -91,7 +91,7 @@ jobs:
 
           onnx = Path("models/cardio_model_26.onnx")
           meta = json.loads(Path("models/cardio_model_26.json").read_text())
-          assert meta.get("feature_contract_version") == "mfcc_mean_std_26_v1"
+          assert meta.get("feature_contract_version") == "mfcc_mean_std_26_2k_v2"
           assert meta.get("n_features") == 26
           assert len(meta.get("feature_names", [])) == 26
           served = hashlib.sha256(onnx.read_bytes()).hexdigest()
@@ -129,7 +129,7 @@ jobs:
           import urllib.request
 
           endpoints = [
-              "http://localhost:8000/health",
+              "http://localhost:8005/health",
               "http://localhost:8001/health",
               "http://localhost:8002/health",
               "http://localhost:8003/health",
@@ -193,12 +193,12 @@ jobs:
           curl --fail --silent --show-error \
             --retry 5 --retry-delay 2 --retry-all-errors \
             -F "file=@${{ runner.temp }}/pcg-smoke.wav" \
-            http://localhost:8000/analyze_pcg \
+            http://localhost:8005/analyze_pcg \
             --output "${{ runner.temp }}/analysis.json"
           curl --fail --silent --show-error \
             --retry 5 --retry-delay 2 --retry-all-errors \
             -F "file=@${{ runner.temp }}/pcg-smoke.wav" \
-            http://localhost:8000/analyze_pcg \
+            http://localhost:8005/analyze_pcg \
             --output "${{ runner.temp }}/analysis-cache-hit.json"
           python - <<'PY'
           import json, urllib.request
@@ -210,7 +210,7 @@ jobs:
           assert result["acoustic_result"]["predicted_class"] in {"normal", "pathological"}, result
           assert "pathological_probability" in result["acoustic_result"], result
           assert cached_result["acoustic_result"] == result["acoustic_result"], cached_result
-          with urllib.request.urlopen("http://localhost:8000/metrics", timeout=10) as response:
+          with urllib.request.urlopen("http://localhost:8005/metrics", timeout=10) as response:
               metrics = response.read().decode()
           assert 'cardio_gateway_prediction_cache_total{outcome="hit"} ' in metrics, metrics
           print("Gateway returned an ONNX prediction and served the repeated audio from Redis cache.")

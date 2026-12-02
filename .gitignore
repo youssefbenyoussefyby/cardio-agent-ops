@@ -262,3 +262,8 @@ __marimo__/
 
 # Legacy synthetic trainer output (must never be the deployed model)
 services/audio-engine/models_synthetic/
+
+# Local copy of the PCG dataset (downloaded from Drive; never commit audio)
+data/dset/
+# Local MLflow file store (training runs); share via the MLflow server instead
+mlruns/

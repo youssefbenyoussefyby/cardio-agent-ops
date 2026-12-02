@@ -190,6 +190,16 @@ services:
       - HF_HOME=/home/appuser/.cache/huggingface
     volumes:
       - embedding_model_cache:/home/appuser/.cache/huggingface
+    # The first start downloads the embedding model (~90 MB) before /health
+    # answers. The image's 20 s start period marks the service unhealthy on a
+    # slow network, which blocks the orchestrator and gateway. Failures inside
+    # start_period don't count; later starts use the cached volume.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 300s
     depends_on:
       vector-db:
         condition: service_started

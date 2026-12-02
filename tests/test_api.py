@@ -25,7 +25,7 @@ def test_analyze_pcg_valid_wav(client, valid_wav_bytes):
     assert data["filename"] == "normal_s1_s2.wav"
     assert data["file_size_bytes"] == len(valid_wav_bytes)
     assert data["audio_format"] == "WAV"
-    assert data["sampling_rate_target_hz"] == 44_100
+    assert data["sampling_rate_target_hz"] == 2_000
     assert "details" in data
 
 
@@ -215,7 +215,7 @@ def test_prediction_cache_hit_and_model_version_invalidation(
             return False
 
         async def get(self, url, **kwargs):
-            assert url.endswith("/model")
+            assert url.endswith("/model") or "/models/" in url
             current_model["value"] = next(model_versions)
             return _FakeResponse({"onnx_sha256": current_model["value"]["sha"],
                                   "model_version": current_model["value"]["version"]})
@@ -259,3 +259,44 @@ def test_prediction_cache_hit_and_model_version_invalidation(
     third = analyze()
     assert [first.status_code, second.status_code, third.status_code] == [200, 200, 200]
     assert len(audio_calls) == 2  # second call hits; a changed model digest misses
+
+
+def test_oversized_upload_is_rejected_without_full_buffering(client, valid_wav_bytes, monkeypatch):
+    """The capped reader stops one byte past the limit and the gateway answers 413."""
+    import app.main as gateway
+
+    monkeypatch.setattr(gateway, "MAX_FILE_SIZE_BYTES", 64)
+    big = valid_wav_bytes + b"\x00" * 10_000
+    response = client.post(
+        "/analyze_pcg", files={"file": ("big.wav", io.BytesIO(big), "audio/wav")}
+    )
+    assert response.status_code == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+
+
+def test_legacy_upload_rejects_bad_riff_header(client):
+    """The legacy endpoint now applies the same RIFF/WAVE header check."""
+    response = client.post(
+        "/api/gateway/audio",
+        files={"file": ("fake.wav", io.BytesIO(b"not really a wav file"), "audio/wav")},
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+def test_response_does_not_leak_server_storage_path(client, valid_wav_bytes):
+    """Clients receive the stored file name, never the server-side path."""
+    response = client.post(
+        "/analyze_pcg", files={"file": ("p.wav", io.BytesIO(valid_wav_bytes), "audio/wav")}
+    )
+    assert response.status_code == status.HTTP_200_OK
+    assert "storage_path" not in response.json().get("details", {})
+
+
+def test_upload_exactly_at_size_limit_is_accepted(client, valid_wav_bytes, monkeypatch):
+    """The capped reader must not reject a payload of exactly MAX_FILE_SIZE_BYTES."""
+    import app.main as gateway
+
+    monkeypatch.setattr(gateway, "MAX_FILE_SIZE_BYTES", len(valid_wav_bytes))
+    response = client.post(
+        "/analyze_pcg", files={"file": ("edge.wav", io.BytesIO(valid_wav_bytes), "audio/wav")}
+    )
+    assert response.status_code == status.HTTP_200_OK

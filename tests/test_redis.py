@@ -58,10 +58,10 @@ def _sample_acoustic_result(
         "algorithm": "svm_rbf",
         "model_sha256": model_sha256,
         "threshold": 0.29,
-        "sampling_rate_hz": 44_100,
+        "sampling_rate_hz": 2_000,
         "window_seconds": None,
         "inference_ms": 11.5,
-        "preprocessing": {"target_sample_rate_hz": 44_100, "window_seconds": None},
+        "preprocessing": {"target_sample_rate_hz": 2_000, "window_seconds": None},
     }
 
 
@@ -145,7 +145,9 @@ def _patch_downstream_http(
 
         async def get(self, url: str, **kwargs):
             calls.append(("GET", url))
-            if url.endswith("/model"):
+            # The gateway asks for the selected variant (/models/<name>);
+            # /model is the legacy default-model route.
+            if url.endswith("/model") or "/models/" in url:
                 return _FakeResponse(resolved_model)
             raise AssertionError(f"Unexpected GET URL: {url}")
 

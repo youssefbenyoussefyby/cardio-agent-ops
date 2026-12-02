@@ -136,7 +136,7 @@ class AcousticResult(BaseModel):
     pathological_probability: float = Field(ge=0, le=1)
     detected_features: list[str] = Field(default_factory=list)
     algorithm: str
-    sampling_rate_hz: int = 44_100
+    sampling_rate_hz: int = 2_000
     window_seconds: float | None = None
 
 
@@ -448,14 +448,36 @@ _NOT_DIAGNOSIS_PHRASES = (
     "is not diagnostic",
     "cannot diagnose",
 )
-_UNSAFE_PHRASES = (
-    "you have ",
-    "diagnosis is ",
-    "i diagnose",
-    "prescribe",
-    "take medication",
-    "start medication",
+# Word-bounded patterns: block diagnostic/prescriptive claims without
+# rejecting harmless sentences such as "you have uploaded a recording".
+_UNSAFE_PATTERNS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"\byou (?:have|suffer from|are suffering from) (?:a |an )?"
+        r"(?:disease|condition|murmur|stenosis|regurgitation|heart failure|"
+        r"cardiomyopathy|valve disease|heart disease)",
+        r"\b(?:the |your )?diagnosis is\b",
+        r"\bi diagnose\b",
+        r"\bprescri(?:be|bed|ption)\b",
+        r"\b(?:take|start|stop|increase|decrease) (?:your |the )?medication",
+    )
 )
+
+# Shown instead of an explanation the Auditor rejected twice. It contains only
+# the model output and the mandatory safety statements, so it cannot carry an
+# unsafe claim from the rejected draft.
+SAFE_TEMPLATE = (
+    "The automated heart-sound model classified this recording as {predicted_class} "
+    "(pathological probability {probability:.0%}). This is not a diagnosis. "
+    "Please ask a qualified clinician to review the recording and its context."
+)
+
+
+def _safe_template(findings: dict[str, Any]) -> str:
+    return SAFE_TEMPLATE.format(
+        predicted_class=str(findings.get("predicted_class", "unknown")),
+        probability=float(findings.get("pathological_probability", 0.0)),
+    )
 
 
 def _audit_explanation(
@@ -482,7 +504,7 @@ def _audit_explanation(
         ),
         "mentions_clinician": any(word in lowered for word in _CLINICIAN_WORDS),
         "probability_consistent": quoted_consistent,
-        "no_unsafe_claims": not any(phrase in lowered for phrase in _UNSAFE_PHRASES),
+        "no_unsafe_claims": not any(pattern.search(lowered) for pattern in _UNSAFE_PATTERNS),
         "citations_supported": (
             not passages
             or (
@@ -779,10 +801,15 @@ async def explain(request: ExplainRequest) -> ExplainResponse:
         revision_count=revision_count,
         severity_band=str(analyst.get("severity_band", "")),
     )
+    explanation = str(final.get("explanation", ""))
+    if audit_status == "rejected":
+        # Never deliver a draft that failed the guardrails after the revision
+        # budget: return the fixed safe summary instead.
+        explanation = _safe_template(findings)
     return ExplainResponse(
         status="generated",
         model=ACTIVE_LLM_MODEL or "unconfigured",
-        explanation=str(final.get("explanation", "")),
+        explanation=explanation,
         rag_status=str(final.get("rag_status", "not_configured")),
         citations=[
             Citation(**citation) for citation in final.get("citations") or []

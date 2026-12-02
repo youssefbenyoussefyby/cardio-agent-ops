@@ -75,6 +75,8 @@ instrument_app(app)
 
 # Maximum allowed file size (50MB)
 MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
+# Audio-engine contract mfcc_mean_std_26_2k_v2 resamples every recording to 2 kHz.
+SAMPLING_RATE_TARGET_HZ = 2_000
 AUDIO_ENGINE_URL = os.getenv("AUDIO_ENGINE_URL", "").rstrip("/")
 ORCHESTRATOR_URL = os.getenv("ORCHESTRATOR_URL", "http://localhost:8002").rstrip("/")
 REDIS_URL = os.getenv("REDIS_URL", "").strip()
@@ -130,6 +132,25 @@ def save_wav_upload(filename: str, contents: bytes) -> str:
     return stored_name
 
 
+async def read_upload_capped(file: UploadFile) -> bytes:
+    """Read an upload in 1 MiB chunks, stopping one byte past the size limit.
+
+    ``await file.read()`` would buffer an arbitrarily large body before the
+    size check runs; this keeps memory bounded by ``MAX_FILE_SIZE_BYTES``.
+    The returned payload is at most ``MAX_FILE_SIZE_BYTES + 1`` bytes, so the
+    existing size validation still reports 413 for oversized uploads.
+    """
+    chunks: list[bytes] = []
+    size = 0
+    while size <= MAX_FILE_SIZE_BYTES:
+        chunk = await file.read(min(1 << 20, MAX_FILE_SIZE_BYTES + 1 - size))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    return b"".join(chunks)
+
+
 def validate_wav_payload(filename: str, contents: bytes) -> None:
     """Validates audio file extension, non-empty payload, and RIFF/WAVE header."""
     if not filename.lower().endswith(".wav"):
@@ -183,7 +204,7 @@ async def analyze_pcg(
     """Primary endpoint for cardio-acoustic PCG analysis."""
     started = time.perf_counter()
     filename = file.filename or "unknown.wav"
-    contents = await file.read()
+    contents = await read_upload_capped(file)
 
     try:
         validate_wav_payload(filename, contents)
@@ -211,9 +232,9 @@ async def analyze_pcg(
             filename=filename,
             file_size_bytes=file_size,
             audio_format="WAV",
-            sampling_rate_target_hz=44_100,
+            sampling_rate_target_hz=SAMPLING_RATE_TARGET_HZ,
             message="WAV validated and saved. Configure AUDIO_ENGINE_URL to run model inference.",
-            details={"stored_filename": stored_filename, "storage_path": str(UPLOAD_DIR / stored_filename)},
+            details={"stored_filename": stored_filename},
         )
 
     timeout = httpx.Timeout(120.0, connect=10.0)
@@ -317,7 +338,7 @@ async def analyze_pcg(
         filename=filename,
         file_size_bytes=file_size,
         audio_format="WAV",
-        sampling_rate_target_hz=44_100,
+        sampling_rate_target_hz=SAMPLING_RATE_TARGET_HZ,
         message="Audio model inference completed. The explanation is generated from the model result when the Groq LLM is available.",
         details={
             "pipeline": ["audio-engine", "rag-engine", "agent-orchestrator", "groq-llm"],
@@ -326,7 +347,6 @@ async def analyze_pcg(
             "agents": agent_chain,
             "audit_status": audit_status,
             "stored_filename": stored_filename,
-            "storage_path": str(UPLOAD_DIR / stored_filename),
         },
         acoustic_result=acoustic_result,
         explanation=explanation,
@@ -345,23 +365,10 @@ async def analyze_pcg(
 async def upload_wav_file(file: UploadFile = File(...)):
     """Maintains backward compatibility with earlier prototype."""
     filename = file.filename or ""
-    contents = await file.read()
-
-    # Note: legacy check for extension
-    if not filename.lower().endswith('.wav'):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only .wav audio files are allowed!"
-        )
-
+    contents = await read_upload_capped(file)
+    # Same checks as /analyze_pcg: extension, empty, size, RIFF/WAVE header.
+    validate_wav_payload(filename, contents)
     file_size = len(contents)
-    if file_size > MAX_FILE_SIZE_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"File exceeds maximum allowed size of {MAX_FILE_SIZE_BYTES // (1024*1024)}MB."
-        )
-    if file_size == 0:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The uploaded .wav audio file is empty (0 bytes).")
     save_wav_upload(filename, contents)
     logger.info(f"[API-GATEWAY] (Legacy endpoint) Received .WAV File: -> {filename} <- ({file_size} bytes)")
 

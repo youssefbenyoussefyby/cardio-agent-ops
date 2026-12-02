@@ -68,9 +68,18 @@
       };
       const ragMessage = ragMessages[ragStatus]
         || `Guideline retrieval status: ${ragStatus}.`;
+      // Show the Auditor's verdict next to the explanation so a rejected
+      // draft (replaced server-side by a fixed safe summary) is never mistaken
+      // for an approved one.
+      const auditStatus = data.details && data.details.audit_status;
+      const auditBadges = {
+        approved: '<span class="audit-badge approved">Approved by Auditor</span>',
+        rejected: '<span class="audit-badge rejected">Auditor rejected the draft: safe summary shown</span>',
+      };
+      const auditBadge = auditBadges[auditStatus] || '';
       const explanation = data.explanation
-        ? `<br><br><strong>Explanation</strong><br>${escapeHtml(data.explanation)}`
-        : `<br><br><strong>Explanation unavailable</strong><br>The Groq LLM may be unconfigured or unreachable. The audio result is still available.`;
+        ? `<br><br><strong>Explanation</strong>${auditBadge}<br>${escapeHtml(data.explanation)}`
+        : `<br><br><strong>Explanation unavailable</strong><br>The LLM may be unconfigured or unreachable. The audio result is still available.`;
       const prediction = acoustic
         ? `<br><br><strong>Audio model result</strong><br>Class: ${escapeHtml(acoustic.predicted_class)} · Pathological probability: ${(Number(acoustic.pathological_probability) * 100).toFixed(1)}% · Model: ${escapeHtml(modelVariant.options[modelVariant.selectedIndex].text)}`
         : '';

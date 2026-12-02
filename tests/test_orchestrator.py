@@ -20,7 +20,7 @@ SAMPLE_REQUEST = {
         "pathological_probability": 0.08,
         "detected_features": ["s1", "s2"],
         "algorithm": "decision_tree",
-        "sampling_rate_hz": 44_100,
+        "sampling_rate_hz": 2_000,
         "window_seconds": None,
     }
 }
@@ -159,7 +159,7 @@ def test_explain_success_with_mocked_groq(monkeypatch):
             return None
 
         def json(self):
-            return {"choices": [{"message": {"content": "A cautious explanation."}}]}
+            return {"choices": [{"message": {"content": GOOD_EXPLANATION}}]}
 
     class _FakeAsyncClient:
         def __init__(self, *args, **kwargs):
@@ -181,7 +181,7 @@ def test_explain_success_with_mocked_groq(monkeypatch):
     data = response.json()
     assert data["status"] == "generated"
     assert data["model"] == "openai/gpt-oss-120b"
-    assert data["explanation"] == "A cautious explanation."
+    assert data["explanation"] == GOOD_EXPLANATION
     assert data["rag_status"] == "not_configured"
     assert data["citations"] == []
 
@@ -343,8 +343,44 @@ def test_multi_agent_graph_stops_after_max_revisions(monkeypatch):
     assert response.status_code == 200
     data = response.json()
     assert data["audit_status"] == "rejected"
-    assert data["explanation"] == BAD_EXPLANATION
+    # The rejected draft is never delivered; the fixed safe summary replaces it.
+    assert data["explanation"] != BAD_EXPLANATION
+    assert data["explanation"] == graph._safe_template(SAMPLE_REQUEST["acoustic_result"])
+    assert "not a diagnosis" in data["explanation"]
+    assert "normal" in data["explanation"]
     assert len(prompts) == 2
+
+
+def test_rejected_unsafe_draft_is_replaced_by_safe_template(monkeypatch):
+    """An LLM that keeps making diagnostic claims never reaches the user."""
+    graph = _load_graph(
+        monkeypatch,
+        GROQ_API_KEY="test-key",
+        GRAPH_MODE="multi",
+        RAG_ENGINE_URL="",
+        MLFLOW_TRACKING_URI="",
+        GRAPH_MAX_REVISIONS="1",
+    )
+    unsafe = GOOD_EXPLANATION + " You have a murmur and should start medication."
+    _fake_llm(graph, monkeypatch, [unsafe])
+    monkeypatch.setattr(graph, "_track_explanation", lambda **kwargs: None)
+
+    data = TestClient(graph.app).post("/explain", json=SAMPLE_REQUEST).json()
+
+    assert data["audit_status"] == "rejected"
+    assert "murmur" not in data["explanation"].lower()
+    assert "medication" not in data["explanation"].lower()
+    assert "8%" in data["explanation"]
+
+
+def test_auditor_allows_harmless_you_have_sentences(monkeypatch):
+    """Only diagnostic 'you have <condition>' claims are unsafe, not ordinary phrasing."""
+    graph = _load_graph(monkeypatch, GROQ_API_KEY="")
+    findings = {"predicted_class": "normal", "pathological_probability": 0.08}
+    text = GOOD_EXPLANATION + " You have uploaded a recording that the model analysed."
+    audit = graph._audit_explanation(text, findings, citations=[], passages=[])
+    assert audit["checks"]["no_unsafe_claims"] is True
+    assert audit["passed"] is True
 
 
 def test_auditor_rejects_unsafe_or_unsupported_text(monkeypatch):
