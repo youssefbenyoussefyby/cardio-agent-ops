@@ -292,7 +292,7 @@ energy", and an explanation quoting it would fail the probability check. The des
   protocol (a spy test checks that test-fold rows never reach fitting), training end to end on synthetic WAVs,
   ONNX parity for each deep model, the gateway, orchestrator and Auditor, RAG ingestion and evaluation, and **LLM
   conformance**: dataset targets pass the live `/explain` chain and the Pydantic response models.
-- **Coverage:** **86%** of 4,893 statements (`pytest --cov`; CI uploads `coverage.xml`).
+- **Coverage:** **86%** of 4,989 statements (`pytest --cov`; CI uploads `coverage.xml`).
 
 **GitHub Actions** (`.github/workflows/mlops-ci-cd.yml`), on every push:
 
