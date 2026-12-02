@@ -62,6 +62,9 @@ MAX_PDF_PAGES = 500
 MAX_EXTRACTED_CHARACTERS = 5_000_000
 CHUNK_SIZE = 900
 CHUNK_OVERLAP = 120
+# Chunks embedded per ONNX call. fastembed's default (256) peaks above the
+# container's 1 GB limit on a 70-130 page guideline and the process is killed.
+EMBED_BATCH_SIZE = max(1, int(os.getenv("EMBED_BATCH_SIZE", "16")))
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -382,6 +385,7 @@ def ingest_pdf(
         embedder = _get_embedding_model()
         vectors = list(embedder.passage_embed(
             [chunk["text"] for chunk in chunks],
+            batch_size=EMBED_BATCH_SIZE,
         ))
         client = _get_qdrant_client()
         vector_size = len(vectors[0])

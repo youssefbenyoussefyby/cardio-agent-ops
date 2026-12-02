@@ -30,8 +30,8 @@ Docker Compose on a single user-defined bridge network (`docker-network`).
 | 4 | `rag-engine` | 8003 | **Implemented** | PDF ingestion, local embeddings, Qdrant retrieval, MLflow metrics |
 | 5 | `llm-finetuning` | — | **Training code added, unrun** | Explicit-config QLoRA adapter training; model/data/validation/hyperparameters/MLflow URI remain caller supplied |
 | 6 | `redis` | internal | **Implemented** | Best-effort acoustic prediction cache keyed by audio digest + model version |
-| 7 | `vector-db` (Qdrant 1.8.4) | 6333/6334 | Running | Vector store for uploaded guideline passages |
-| 8 | `mlflow-server` (2.11.3) | 5000 | Running | Tracking / registry, SQLite backend |
+| 7 | `vector-db` (Qdrant 1.20.3) | 6333/6334 | Running | Vector store for uploaded guideline passages |
+| 8 | `mlflow-server` (3.18.0) | 5000 | Running | Tracking / registry, SQLite backend |
 | 9 | `prometheus` (3.5.0) | 9090 | Running | Scrapes `/metrics` of every service + Qdrant |
 | 10 | `grafana` (12.3.1) | 3000 | Running | Provisioned dashboards over Prometheus |
 
@@ -410,8 +410,8 @@ false positive out of three normal recordings is consistent with the model's
 
 Two environment constraints: host port 8000 can be occupied by another process
 (then the gateway is reachable only inside the Compose network), and
-`qdrant-client` must stay pinned to 1.8.2 for the pinned `qdrant/qdrant:v1.8.4`
-server (newer clients call `/points/query`, which returns 404 there). The RAG
+`qdrant-client` (1.20.0) must move together with the `qdrant/qdrant:v1.20.3`
+server image (a newer client calls endpoints an older server lacks). The RAG
 engine also warms the embedding model at startup, because otherwise the first
 retrieval after a restart exceeds the orchestrator's 30 s timeout.
 

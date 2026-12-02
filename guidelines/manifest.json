@@ -6,21 +6,21 @@
       "title": "2021 ESC/EACTS Guidelines for the management of valvular heart disease",
       "source_url": "https://doi.org/10.1093/eurheartj/ehab395",
       "version": "2021",
-      "sha256": null
+      "sha256": "6507cdafb837a5e40cef9c3aaec4d76bca937719011c66ae56ea9356a602098d"
     },
     {
       "file": "esc_2021_heart_failure.pdf",
       "title": "2021 ESC Guidelines for the diagnosis and treatment of acute and chronic heart failure",
       "source_url": "https://doi.org/10.1093/eurheartj/ehab368",
       "version": "2021",
-      "sha256": null
+      "sha256": "246920b79ee5f695a3da931cc7bf9d03edf9989bef5d6ea66299e885b0fc1464"
     },
     {
       "file": "esc_2023_endocarditis.pdf",
       "title": "2023 ESC Guidelines for the management of endocarditis",
       "source_url": "https://doi.org/10.1093/eurheartj/ehad193",
       "version": "2023",
-      "sha256": null
+      "sha256": "a0ebb36730470004541dece0ba6540374951771f950f6edca584a64795dbb919"
     }
   ]
 }

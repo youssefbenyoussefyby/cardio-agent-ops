@@ -10,7 +10,7 @@ volumes:
 services:
   # RAG integration point: Qdrant is available, but no corpus is indexed yet.
   vector-db:
-    image: qdrant/qdrant:v1.8.4
+    image: qdrant/qdrant:v1.20.3
     container_name: cardio-vector-db
     restart: unless-stopped
     ports:
@@ -102,12 +102,12 @@ services:
 
   # Service 6: Central MLflow Tracking & Model Registry
   mlflow-server:
-    image: ghcr.io/mlflow/mlflow:v2.11.3
+    image: ghcr.io/mlflow/mlflow:v3.18.0
     container_name: cardio-mlflow-server
     restart: unless-stopped
     ports:
       - "5000:5000"
-    command: mlflow server --backend-store-uri sqlite:////mlflow/mlflow.db --default-artifact-root /mlflow/artifacts --host 0.0.0.0 --port 5000
+    command: sh -c "mlflow db upgrade sqlite:////mlflow/mlflow.db || true; mlflow server --backend-store-uri sqlite:////mlflow/mlflow.db --default-artifact-root /mlflow/artifacts --host 0.0.0.0 --port 5000 --workers 1 --allowed-hosts mlflow-server,mlflow-server:5000,localhost,localhost:5000,127.0.0.1,127.0.0.1:5000"
     volumes:
       - mlflow_data:/mlflow
     networks:

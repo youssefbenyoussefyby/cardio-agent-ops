@@ -87,7 +87,7 @@ flowchart TD
 ### Prerequisites
 
 - Docker Engine & Docker Compose v2 (`docker compose`)
-- **Python 3.11** for running tests or training locally (pinned in `.python-version`). Python 3.13 cannot install the pinned dependencies: `mlflow-skinny==2.11.3` requires protobuf < 5, which forces a `grpcio-tools` release that has no 3.13 wheel. With `uv`: `uv venv --python 3.11 && uv pip install -r requirements-dev.txt`.
+- **Python 3.11** for running tests or training locally (pinned in `.python-version`). The services and CI run 3.11; other versions are not tested. With `uv`: `uv venv --python 3.11 && uv pip install -r requirements-dev.txt`.
 - A local, registered Ollama model for explanations (pending the ML artifact). Groq is an optional hosted fallback; the ONNX prediction path works without either LLM.
 
 ### 1. Clone and configure environment
@@ -143,7 +143,7 @@ curl -F "file=@sample.wav" http://localhost:8005/analyze_pcg
 | `agent-orchestrator` | `8002` | Multi-agent clinical explanation chain (`Analyst -> Cardiologist -> Auditor`) with bounded revision guardrails and configurable Ollama/vLLM/Groq provider (`/explain`, `/health`) | Python 3.11, FastAPI, LangGraph, LangChain Core, Pydantic, `httpx` |
 | `ollama` | `11434` internal | Optional local LLM server, enabled with Compose profile `local-llm`; user-supplied GGUF model only | Official `ollama/ollama` image |
 | `rag-engine` | `8003` | Text-based PDF guideline ingestion, page-aware chunking, local FastEmbed embedding, Qdrant indexing & retrieval (`/documents`, `/retrieve`) | Python 3.11, FastAPI, FastEmbed, `pypdf`, `langchain-text-splitters`, `qdrant-client` |
-| `vector-db` | `6333` (HTTP), `6334` (gRPC) | Vector database storing embedded guideline chunks and metadata in the `cardio_guidelines` collection | Qdrant (`qdrant/qdrant:v1.8.4`) |
+| `vector-db` | `6333` (HTTP), `6334` (gRPC) | Vector database storing embedded guideline chunks and metadata in the `cardio_guidelines` collection | Qdrant (`qdrant/qdrant:v1.20.3`) |
 | `mlflow-server` | `5000` | Central experiment tracking and HTTP artifact proxy backed by SQLite (`/mlflow/mlflow.db`) | MLflow (`ghcr.io/mlflow/mlflow:v2.11.3`) |
 | `prometheus` | `9090` | Scrapes `/metrics` from all 4 FastAPI services and Qdrant every 15 seconds using `docker/prometheus/prometheus.yml` | Prometheus (`prom/prometheus:v3.5.0`) |
 | `grafana` | `3000` | Pre-provisioned monitoring UI with Prometheus datasource and 15-panel `CardioAgent-Ops Overview` dashboard | Grafana (`grafana/grafana:12.3.1`) |

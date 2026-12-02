@@ -30,7 +30,8 @@ class _FakeVector:
 
 
 class _FakeEmbedder:
-    def passage_embed(self, texts):
+    def passage_embed(self, texts, batch_size=256):
+        self.batch_size = batch_size
         return [_FakeVector([0.1, 0.2]) for _ in texts]
 
     def query_embed(self, query):
@@ -87,7 +88,8 @@ def test_ingest_pdf_indexes_chunks_and_tracks_only_safe_metadata(monkeypatch):
         "_chunks_for_pages",
         lambda pages: [{"text": pages[0], "page": 1, "start_index": 0}],
     )
-    monkeypatch.setattr(rag, "_get_embedding_model", lambda: _FakeEmbedder())
+    embedder = _FakeEmbedder()
+    monkeypatch.setattr(rag, "_get_embedding_model", lambda: embedder)
     monkeypatch.setattr(rag, "_get_qdrant_client", lambda: qdrant)
     monkeypatch.setattr(rag, "_qdrant_models", _fake_qdrant_models)
     monkeypatch.setattr(
@@ -103,6 +105,8 @@ def test_ingest_pdf_indexes_chunks_and_tracks_only_safe_metadata(monkeypatch):
     )
 
     assert response.status_code == 201
+    # Small embedding batches keep ingestion of 100-page guidelines inside 1 GB.
+    assert embedder.batch_size == rag.EMBED_BATCH_SIZE <= 32
     assert response.json()["chunks_indexed"] == 1
     assert len(qdrant.points) == 1
     assert qdrant.points[0].payload["text"] == "guideline passage"

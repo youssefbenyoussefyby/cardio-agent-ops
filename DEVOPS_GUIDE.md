@@ -136,10 +136,16 @@ Two environment notes:
   `docker ps` shows `8000/tcp` with no host mapping. Confirm with
   `Get-NetTCPConnection -LocalPort 8000 -State Listen`; free the port or test
   from inside the network.
-- **`qdrant-client` is pinned to 1.8.2** to match the pinned server image
-  (`qdrant/qdrant:v1.8.4`). Newer clients call `/points/query`, which that
-  server answers with 404, so retrieval fails with
-  `Guideline retrieval is unavailable`.
+- **`qdrant-client` (1.20.0) and the server image (`qdrant/qdrant:v1.20.3`)
+  move together.** A client newer than the server calls endpoints the server
+  may not have (the old 1.8 pair failed with 404 on `/points/query`), and
+  retrieval then fails with `Guideline retrieval is unavailable`.
+- **Dependency audit:** CI runs `pip-audit -r requirements-dev.txt`. FastAPI
+  0.165 / Starlette 1.x, python-multipart 0.0.34, qdrant-client 1.20,
+  MLflow 3.18 and protobuf >= 5.29.6 clear the advisories that failed it.
+  The MLflow server runs `mlflow db upgrade` before starting, so a database
+  created by the old 2.11 server is migrated in place, and uses one worker to
+  stay inside its 1 GB memory limit.
 - **The embedding model is warmed during rag-engine startup** (`lifespan`).
   Without it the first retrieval after a restart takes 30–60 s and the
   orchestrator's 30 s timeout degrades the response to
@@ -248,7 +254,7 @@ locally on Windows in a separate terminal:
 cd C:\Users\Dell\Desktop\cardio-agent-ops\cardio
 py -3.11 -m venv .mlflow-venv
 .\.mlflow-venv\Scripts\Activate.ps1
-python -m pip install "mlflow==2.11.3"
+python -m pip install "mlflow==3.18.0"
 New-Item -ItemType Directory -Force .mlflow-data | Out-Null
 $mlflowData = (Resolve-Path .mlflow-data).Path -replace '\\', '/'
 mlflow server --backend-store-uri "sqlite:///$mlflowData/mlflow.db" --default-artifact-root "$mlflowData/artifacts" --host 127.0.0.1 --port 5000
