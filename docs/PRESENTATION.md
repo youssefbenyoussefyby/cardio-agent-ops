@@ -49,7 +49,7 @@ cross-validated benchmark (§4).
 | 0–1 | Problem: a heart-sound recording → normal or pathological, plus an explanation a patient can read, **without** pretending to diagnose | title |
 | 1–4 | **Live demo** (§3) | tab 1 |
 | 4–6 | Architecture: 6 microservices, one request end to end (§5) | REPORT §1 diagram |
-| 6–9 | MLOps: data protocol, 5-model benchmark, selection rule, MLflow (§4, §7) | tab 3 |
+| 6–9 | MLOps: data protocol, **how the models are trained**, 5-model benchmark, selection rule, MLflow (§7.1, §4, §7) | `train_deep.py`, tab 3 |
 | 9–11 | LLM + RAG + guardrails (§7) | UI result, REPORT §5–7 |
 | 11–13 | DevOps: Docker, CI/CD, monitoring (§6) | tabs 4, 5 |
 | 13–15 | Decisions and limitations (§8, §9) | this file |
@@ -144,6 +144,7 @@ one UI shows the whole lifecycle.
 - **Data protocol first** (EDA notebook `01`): the inherited pipeline tested on 95.6% of its training files.
   Those numbers were thrown away. Official 3 folds, test fold scored once; every inner split (CV, threshold,
   early stopping) is **grouped by patient**.
+- **How the models are trained:** see §7.1 below, about 2 minutes.
 - **Benchmark of 5 algorithms** on the same folds (REPORT §3): Decision Tree, SVM-RBF, Custom CNN, ResNet18 transfer,
   Transformer-CNN.
 - **Selection rule written in code** (`src/selection.py`): the highest mean pathological recall; within ±0.02,
@@ -170,6 +171,80 @@ it landed at 0.75 and recall dropped to 0.68. The SVM's threshold comes from ful
 stabler (std 0.019 vs 0.065). The selection rule is on recall, so **the SVM stays served**, and ResNet18 is
 offered in the model menu as the high-specificity alternative. We
 did not retune thresholds on the test folds, which would have been leakage.
+
+### 7.1 How the models are trained
+
+Training runs from two versioned, tested scripts, not from notebooks. The notebooks were exploration, and they
+are where the leakage was hiding.
+
+| | Classical (DT, SVM) | Deep (Custom CNN, ResNet18, Transformer-CNN) |
+|---|---|---|
+| Script | `services/audio-engine/src/train_benchmark.py` | `services/audio-engine/src/train_deep.py` |
+| Input | 26 numbers per recording: mean and std of 13 MFCCs | the log-mel spectrogram cut into 2 s windows of 64 × 126 |
+| Where | local CPU, minutes | local CPU (i7, no GPU), hours; resumable per model × fold |
+
+**1. The same signal for every model** (`preprocessor.py`, the "feature contract"):
+resample to 2 kHz → 25–400 Hz band-pass (4th-order Butterworth, the heart-sound band) → normalise → features.
+The contract is versioned (`mfcc_mean_std_26_2k_v2`, `mel_64x126_2k_v2`) and stored inside each model's JSON.
+The audio engine **refuses** a model whose contract does not match. That is how we guarantee that serving computes
+exactly the features the model was trained on.
+
+**2. The evaluation protocol** (the same for all 5 models):
+- The official PhysioNet 3 folds: train on `train_kfoldK`, score `test_kfoldK` **once**. We report mean ± std.
+- Everything that is tuned (hyperparameters, early stopping, threshold) is tuned **inside** the training fold,
+  on splits **grouped by patient**, so a patient's recordings never sit on both sides.
+- Class imbalance (about 3 normal to 1 pathological) is handled with class weights, not by duplicating data.
+
+**3. Classical models:**
+- A pipeline of `StandardScaler` → classifier, with `class_weight="balanced"`.
+- Grid search with 5-fold `StratifiedGroupKFold` by patient, scored on ROC-AUC.
+  - DT: `max_depth` {3, 5, 8, None} × `min_samples_leaf` {1, 5, 20}.
+  - SVM: `C` {0.3, 1, 3, 10} × `gamma` {scale, 0.01, 0.03, 0.1}.
+- **Threshold:** from out-of-fold probabilities over the whole training fold. It is the highest threshold that
+  still reaches **recall ≥ 0.80**, which gives the best specificity at that recall (`selection.pick_threshold`).
+- **Final model:** the same search and threshold on all 3,783 recordings, refit, then exported with `skl2onnx`.
+
+**4. Deep models:**
+- **Split:** inside the training fold, 85% fit and 15% patient hold-out.
+- **Loss and optimiser:** weighted cross-entropy (weight n_normal/n_pathological on the pathological class) and
+  AdamW (weight decay 1e-4), batch 64.
+- **Learning rates:** CNN 1e-3, ResNet 1e-4, Transformer 5e-4.
+- **Each epoch:** a fresh random sample of up to 6 windows per recording, so long recordings don't dominate and
+  an epoch stays affordable on CPU.
+- **Recording score:** the mean of the window probabilities.
+- **Early stopping:** on hold-out ROC-AUC, patience 5, max 30 epochs. We keep the best epoch's weights.
+- **Threshold:** the same recall ≥ 0.80 rule, but on the 15% hold-out. That is smaller and noisier than the
+  classical out-of-fold scores, which is why ResNet18's recall varies between folds.
+- **The architectures:**
+  - **Custom CNN:** 3 conv blocks + BatchNorm + global pooling + dropout. Small (96 KB ONNX).
+  - **ResNet18 transfer:** ImageNet weights, the first conv reduced to 1 channel. 2 epochs training only the new
+    head (lr 1e-3), then layer3, layer4 and the head are unfrozen. The stem and layer1–2 stay frozen: they hold
+    generic edge filters, and freezing them makes a CPU epoch about 4× cheaper.
+  - **Transformer-CNN:** a CNN front end turns the spectrogram into tokens, then 2 Transformer layers (d=128, 4
+    heads) with a CLS token.
+- **Final model and export:** a fit on all recordings with the same 85/15 hold-out, exported to ONNX (opset 17),
+  then **checked against PyTorch on real windows**. The Custom CNN's maximum difference is 2.8e-6.
+
+**5. What every training run leaves behind:**
+- **MLflow** (`audio-benchmark`): params, train/val loss and val AUC per epoch (the loss curves), test metrics per
+  fold and per source, plus confusion/ROC/loss PNGs.
+- **`models/variants/<name>/`:** ONNX plus JSON metadata with the contract, threshold, CV metrics, git SHA,
+  seed 42, `test_folds_used_for_tuning: false`, and the ONNX sha256.
+- **`models/benchmark_report.json`:** all models; `selection.select_winner` applies the recall rule.
+
+**How to show it** (about 2 minutes):
+1. Open `train_deep.py` at the training loop: weighted loss, early stopping, `pick_threshold`.
+2. Switch to MLflow and open the `custom_cnn-fold1-mel` run, metric `val_roc_auc`. The curve rises, then early
+   stopping keeps the best epoch.
+3. Open `models/variants/custom_cnn/cardio_model.json` and point at `training.test_folds_used_for_tuning: false`.
+
+**Likely questions:**
+- **Why not train in notebooks?** Scripts are versioned, tested in CI, resumable, and write the contract into the
+  model, so serving cannot drift. In notebooks, the old pipeline tested on 95.6% of its own training files.
+- **Why no data augmentation?** We kept every model on the same data so the benchmark is fair. SpecAugment on the
+  deep models is the next step.
+- **Why CPU?** No NVIDIA GPU on the machine. ResNet18 freezes its early layers and samples 6 windows per recording
+  per epoch to fit the time budget. The LLM, which does need a GPU, is trained on a Kaggle T4.
 
 ---
 
