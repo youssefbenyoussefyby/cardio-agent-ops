@@ -4,6 +4,7 @@
   const zone = document.querySelector('#drop-zone');
   const selected = document.querySelector('#selected-file');
   const submit = document.querySelector('#submit-button');
+  const modelVariant = document.querySelector('#model-variant');
   const result = document.querySelector('#result');
   let file = null;
 
@@ -52,18 +53,31 @@
     try {
       const body = new FormData();
       body.append('file', file);
+      body.append('model_variant', modelVariant.value);
       const response = await fetch('/analyze_pcg', { method: 'POST', body });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Upload failed. Please try again.');
       const acoustic = data.acoustic_result;
+      const ragStatus = String(data.rag_status || 'not_configured');
+      const ragMessages = {
+        retrieved: 'Matching passages from indexed clinical guidelines were retrieved and provided as context to the explanation agent.',
+        no_results: 'No matching passages were found in the indexed guidelines. The explanation should not claim guideline support.',
+        unavailable: 'The guideline retrieval service could not be reached. The audio model result is still available.',
+        not_configured: 'Guideline retrieval is not configured.',
+        not_attempted: 'Guideline retrieval was not attempted for this response.'
+      };
+      const ragMessage = ragMessages[ragStatus]
+        || `Guideline retrieval status: ${ragStatus}.`;
       const explanation = data.explanation
         ? `<br><br><strong>Explanation</strong><br>${escapeHtml(data.explanation)}`
         : `<br><br><strong>Explanation unavailable</strong><br>The Groq LLM may be unconfigured or unreachable. The audio result is still available.`;
       const prediction = acoustic
-        ? `<br><br><strong>Audio model result</strong><br>Class: ${escapeHtml(acoustic.predicted_class)} · Pathological probability: ${(Number(acoustic.pathological_probability) * 100).toFixed(1)}% · Model: ${escapeHtml(acoustic.algorithm)}`
+        ? `<br><br><strong>Audio model result</strong><br>Class: ${escapeHtml(acoustic.predicted_class)} · Pathological probability: ${(Number(acoustic.pathological_probability) * 100).toFixed(1)}% · Model: ${escapeHtml(modelVariant.options[modelVariant.selectedIndex].text)}`
         : '';
-      const citations = Array.isArray(data.citations) && data.citations.length
-        ? `<br><br><strong>Guideline sources</strong><ul>${data.citations.map((citation) => {
+      const citationList = Array.isArray(data.citations) ? data.citations : [];
+      const rag = `<br><br><strong>Guideline retrieval (RAG)</strong><br>${escapeHtml(ragMessage)}<br><small>Status: ${escapeHtml(ragStatus)} · Sources: ${citationList.length}</small>`;
+      const citations = citationList.length
+        ? `<br><br><strong>Retrieved guideline sources</strong><ul>${citationList.map((citation) => {
           const page = Number(citation.page) || 1;
           const url = safeHttpUrl(citation.source_url);
           const source = url
@@ -73,7 +87,7 @@
         }).join('')}</ul>`
         : '';
       result.className = 'result success';
-      result.innerHTML = `<strong>Analysis complete</strong><br>${escapeHtml(data.message)}${prediction}${explanation}${citations}<br><br>File: ${escapeHtml(data.filename)} · ${formatSize(data.file_size_bytes)}<br><small>Automated output for clinician review; not a diagnosis.</small>`;
+      result.innerHTML = `<strong>Analysis complete</strong><br>${escapeHtml(data.message)}${prediction}${explanation}${rag}${citations}<br><br>File: ${escapeHtml(data.filename)} · ${formatSize(data.file_size_bytes)}<br><small>Automated output for clinician review; not a diagnosis.</small>`;
       result.hidden = false;
     } catch (error) {
       result.className = 'result error';

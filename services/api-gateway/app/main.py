@@ -3,9 +3,12 @@ import os
 import re
 import time
 import uuid
+import hashlib
+import json
 import httpx
+from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, HTTPException, status
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 try:
@@ -18,6 +21,7 @@ try:
         GATEWAY_ANALYSES,
         GATEWAY_EXPLANATIONS,
         GATEWAY_PIPELINE_SECONDS,
+        GATEWAY_PREDICTION_CACHE,
         instrument_app,
     )
 except ImportError:
@@ -30,6 +34,7 @@ except ImportError:
         GATEWAY_ANALYSES,
         GATEWAY_EXPLANATIONS,
         GATEWAY_PIPELINE_SECONDS,
+        GATEWAY_PREDICTION_CACHE,
         instrument_app,
     )
 
@@ -40,10 +45,22 @@ logging.basicConfig(
 )
 logger = logging.getLogger("api-gateway")
 
+@asynccontextmanager
+async def lifespan(_app):
+    try:
+        yield
+    finally:
+        global _redis_client
+        if _redis_client is not None:
+            await _redis_client.aclose()
+            _redis_client = None
+
+
 app = FastAPI(
     title="CardioAgent-Ops API Gateway",
     description="Central entry point for Cardio-Acoustic Analysis & Decision Support",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
 APP_DIR = Path(__file__).resolve().parent
@@ -60,6 +77,34 @@ instrument_app(app)
 MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
 AUDIO_ENGINE_URL = os.getenv("AUDIO_ENGINE_URL", "").rstrip("/")
 ORCHESTRATOR_URL = os.getenv("ORCHESTRATOR_URL", "http://localhost:8002").rstrip("/")
+REDIS_URL = os.getenv("REDIS_URL", "").strip()
+REDIS_CACHE_TTL_SECONDS = max(1, int(os.getenv("REDIS_CACHE_TTL_SECONDS", "3600")))
+_redis_client = None
+
+
+def prediction_cache_key(audio_bytes: bytes, model_version: str) -> str:
+    """Return a cache key tied to both the exact recording and served model."""
+    audio_hash = hashlib.sha256(audio_bytes).hexdigest()
+    version_hash = hashlib.sha256(model_version.encode("utf-8")).hexdigest()
+    return f"cardio:prediction:v1:{audio_hash}:{version_hash}"
+
+
+def get_redis_client():
+    """Create one shared async Redis client when caching is configured."""
+    global _redis_client
+    if not REDIS_URL:
+        return None
+    if _redis_client is None:
+        from redis.asyncio import Redis
+
+        _redis_client = Redis.from_url(
+            REDIS_URL,
+            decode_responses=True,
+            socket_connect_timeout=1.0,
+            socket_timeout=1.0,
+            health_check_interval=30,
+        )
+    return _redis_client
 
 
 @app.get("/", include_in_schema=False)
@@ -131,7 +176,10 @@ async def health_check():
     summary="Analyze PCG audio signal",
     description="Entrypoint defined in Context.MD. Receives .wav heart sound recordings and forwards to audio-engine and agents."
 )
-async def analyze_pcg(file: UploadFile = File(...)):
+async def analyze_pcg(
+    file: UploadFile = File(...),
+    model_variant: str = Form("svm_rbf"),
+):
     """Primary endpoint for cardio-acoustic PCG analysis."""
     started = time.perf_counter()
     filename = file.filename or "unknown.wav"
@@ -142,6 +190,11 @@ async def analyze_pcg(file: UploadFile = File(...)):
     except HTTPException:
         GATEWAY_ANALYSES.labels(status="rejected").inc()
         raise
+    if model_variant not in {"svm_rbf", "decision_tree"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unknown model variant. Choose svm_rbf or decision_tree.",
+        )
     file_size = len(contents)
     stored_filename = save_wav_upload(filename, contents)
 
@@ -158,28 +211,72 @@ async def analyze_pcg(file: UploadFile = File(...)):
             filename=filename,
             file_size_bytes=file_size,
             audio_format="WAV",
-            sampling_rate_target_hz=2000,
+            sampling_rate_target_hz=44_100,
             message="WAV validated and saved. Configure AUDIO_ENGINE_URL to run model inference.",
             details={"stored_filename": stored_filename, "storage_path": str(UPLOAD_DIR / stored_filename)},
         )
 
     timeout = httpx.Timeout(120.0, connect=10.0)
-    try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            audio_response = await client.post(
-                f"{AUDIO_ENGINE_URL}/analyze",
-                files={"file": (filename, contents, "audio/wav")},
-            )
-    except httpx.HTTPError as exc:
-        GATEWAY_ANALYSES.labels(status="engine_unavailable").inc()
-        GATEWAY_PIPELINE_SECONDS.observe(time.perf_counter() - started)
-        logger.exception("Audio engine is unavailable")
-        raise HTTPException(status_code=502, detail="Audio engine is unavailable") from exc
-    if audio_response.is_error:
-        GATEWAY_ANALYSES.labels(status="engine_error").inc()
-        GATEWAY_PIPELINE_SECONDS.observe(time.perf_counter() - started)
-        raise HTTPException(status_code=audio_response.status_code, detail=audio_response.text)
-    acoustic_result = audio_response.json()
+    acoustic_result = None
+    cache = None
+    cache_key = None
+    model_version = None
+    cache_outcome = "disabled" if not REDIS_URL else "unavailable"
+
+    if REDIS_URL:
+        try:
+            cache = get_redis_client()
+            async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=2.0)) as client:
+                model_response = await client.get(f"{AUDIO_ENGINE_URL}/models/{model_variant}")
+            model_response.raise_for_status()
+            model_info = model_response.json()
+            model_sha256 = str(model_info.get("onnx_sha256") or "").strip()
+            model_version = str(model_info.get("model_version") or model_sha256).strip()
+            if model_sha256 and model_version:
+                cache_key = prediction_cache_key(contents, model_version)
+                cached = await cache.get(cache_key)
+                if cached:
+                    acoustic_result = json.loads(cached)
+                    cache_outcome = "hit"
+                else:
+                    cache_outcome = "miss"
+            else:
+                cache_outcome = "unavailable"
+                logger.warning("Audio engine /model response has no ONNX sha256; bypassing prediction cache")
+        except Exception:
+            cache = None
+            cache_key = None
+            cache_outcome = "unavailable"
+            logger.warning("Prediction cache lookup failed; continuing without cache", exc_info=True)
+    GATEWAY_PREDICTION_CACHE.labels(outcome=cache_outcome).inc()
+
+    if acoustic_result is None:
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                audio_response = await client.post(
+                    f"{AUDIO_ENGINE_URL}/analyze",
+                    files={"file": (filename, contents, "audio/wav")},
+                    data={"model_variant": model_variant},
+                )
+        except httpx.HTTPError as exc:
+            GATEWAY_ANALYSES.labels(status="engine_unavailable").inc()
+            GATEWAY_PIPELINE_SECONDS.observe(time.perf_counter() - started)
+            logger.exception("Audio engine is unavailable")
+            raise HTTPException(status_code=502, detail="Audio engine is unavailable") from exc
+        if audio_response.is_error:
+            GATEWAY_ANALYSES.labels(status="engine_error").inc()
+            GATEWAY_PIPELINE_SECONDS.observe(time.perf_counter() - started)
+            raise HTTPException(status_code=audio_response.status_code, detail=audio_response.text)
+        acoustic_result = audio_response.json()
+        if cache is not None and cache_key is not None:
+            result_version = str(acoustic_result.get("model_sha256") or "").strip()
+            if result_version == model_sha256:
+                try:
+                    await cache.set(cache_key, json.dumps(acoustic_result), ex=REDIS_CACHE_TTL_SECONDS)
+                except Exception:
+                    logger.warning("Prediction cache write failed; returning model result", exc_info=True)
+            else:
+                logger.warning("Model version changed during inference; prediction was not cached")
     explanation = None
     explanation_status = "not_configured"
     rag_status = "not_configured"
@@ -220,10 +317,11 @@ async def analyze_pcg(file: UploadFile = File(...)):
         filename=filename,
         file_size_bytes=file_size,
         audio_format="WAV",
-        sampling_rate_target_hz=2000,
+        sampling_rate_target_hz=44_100,
         message="Audio model inference completed. The explanation is generated from the model result when the Groq LLM is available.",
         details={
             "pipeline": ["audio-engine", "rag-engine", "agent-orchestrator", "groq-llm"],
+            "model_variant": model_variant,
             "graph_mode": graph_mode,
             "agents": agent_chain,
             "audit_status": audit_status,

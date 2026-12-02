@@ -1,0 +1,31 @@
+{
+  "model": "DecisionTreeClassifier",
+  "configuration": {
+    "max_depth": 3,
+    "min_samples_split": 10,
+    "min_samples_leaf": 5,
+    "random_state": 42
+  },
+  "feature_contract": {
+    "n_features": 26,
+    "description": "13 MFCC means + 13 MFCC standard deviations",
+    "std_ddof": 0,
+    "dtype": "float32"
+  },
+  "training": {
+    "n_samples": 1417,
+    "class_distribution": {
+      "0": 1088,
+      "1": 329
+    }
+  },
+  "sanity_check": {
+    "accuracy": 0.8362738179251941,
+    "precision": 0.6979591836734694,
+    "recall": 0.5197568389057751,
+    "f1": 0.5958188153310104,
+    "roc_auc": 0.8531520986053998,
+    "specificity": 0.9319852941176471
+  },
+  "protocol_status": "NOT_OFFICIAL_3FOLD_FINAL"
+}

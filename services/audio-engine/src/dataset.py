@@ -6,7 +6,13 @@ from pathlib import Path
 
 import numpy as np
 
-from src.preprocessor import TARGET_SR, WINDOW_SECONDS, extract_mfcc_vector, extract_mel_spectrogram, resize_spectrogram
+from src.preprocessor import (
+    TARGET_SR,
+    LEGACY_SYNTHETIC_WINDOW_SECONDS,
+    extract_mfcc_vector,
+    extract_mel_spectrogram,
+    resize_spectrogram,
+)
 
 
 CLASS_NAMES = ["normal", "pathological"]
@@ -15,7 +21,7 @@ CLASS_NAMES = ["normal", "pathological"]
 def synthesize_pcg(
     label: int,
     sr: int = TARGET_SR,
-    duration: float = WINDOW_SECONDS,
+    duration: float = LEGACY_SYNTHETIC_WINDOW_SECONDS,
     rng: np.random.Generator | None = None,
 ) -> np.ndarray:
     """Normal = periodic S1/S2 pulses. Pathological = extra murmur between beats."""

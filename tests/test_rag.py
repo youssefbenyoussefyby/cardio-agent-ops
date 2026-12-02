@@ -65,7 +65,8 @@ class _FakeQdrant:
 
 
 def _fake_qdrant_models():
-    factory = lambda **kwargs: SimpleNamespace(**kwargs)
+    def factory(**kwargs):
+        return SimpleNamespace(**kwargs)
     return SimpleNamespace(
         Distance=SimpleNamespace(COSINE="cosine"),
         VectorParams=factory,

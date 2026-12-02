@@ -1,0 +1,158 @@
+{
+  "model_version": "40cb061975ab",
+  "lifecycle": "candidate_unselected",
+  "candidate_id": "notebook08_union_svm_rbf_c1_26",
+  "feature_contract_version": "mfcc_mean_std_26_v1",
+  "algorithm": "svm_rbf",
+  "input_type": "mfcc_vector",
+  "output_type": "probabilities",
+  "n_features": 26,
+  "feature_names": [
+    "mfcc_1_mean",
+    "mfcc_2_mean",
+    "mfcc_3_mean",
+    "mfcc_4_mean",
+    "mfcc_5_mean",
+    "mfcc_6_mean",
+    "mfcc_7_mean",
+    "mfcc_8_mean",
+    "mfcc_9_mean",
+    "mfcc_10_mean",
+    "mfcc_11_mean",
+    "mfcc_12_mean",
+    "mfcc_13_mean",
+    "mfcc_1_std",
+    "mfcc_2_std",
+    "mfcc_3_std",
+    "mfcc_4_std",
+    "mfcc_5_std",
+    "mfcc_6_std",
+    "mfcc_7_std",
+    "mfcc_8_std",
+    "mfcc_9_std",
+    "mfcc_10_std",
+    "mfcc_11_std",
+    "mfcc_12_std",
+    "mfcc_13_std"
+  ],
+  "class_names": [
+    "normal",
+    "pathological"
+  ],
+  "threshold": 0.5,
+  "onnx_sha256": "40cb061975ab3b5b18d2a3cffea3671de21bdefedcbaa2fef8de30e2d8d9fd16",
+  "preprocessing": {
+    "sample_rate_hz": 44100,
+    "n_mfcc": 13,
+    "n_fft": 2048,
+    "hop_length": 512,
+    "window_policy": "complete recording; no fixed crop or manual zero padding",
+    "pcm_normalization": "SoundFile float32 decode; integer PCM scaled by decoder",
+    "peak_normalization": false,
+    "mono_policy": "arithmetic channel mean after PCM-to-float conversion",
+    "aggregation": "coefficient-wise mean then population std (ddof=0) over frames"
+  },
+  "training": {
+    "candidate_id": "notebook08_union_svm_rbf_c1_26",
+    "model_selection_complete": false,
+    "selection_metric": null,
+    "threshold_source": "fixed exploratory value 0.5",
+    "train_samples": 1213,
+    "training_method": "Union of all three fold training partitions, exact feature duplicates counted once.",
+    "test_folds_used_for_tuning": false,
+    "test_folds_used_for_evaluation": true,
+    "protocol_status": "exploratory; official fold protocol and criterion unconfirmed"
+  },
+  "hyperparameters": {
+    "C": 1.0,
+    "kernel": "rbf",
+    "gamma": "scale",
+    "class_weight": "balanced",
+    "probability": true,
+    "random_state": 42
+  },
+  "versions": {
+    "training_sklearn": "1.6.1",
+    "export_sklearn": "1.9.1",
+    "numpy": "2.5.4",
+    "skl2onnx": "1.20.0",
+    "onnx": "1.23.2",
+    "onnxruntime": "1.31.0"
+  },
+  "onnx": {
+    "path": "cardio_model_26.onnx",
+    "input_name": "mfcc_vector",
+    "input_shape": [
+      null,
+      26
+    ],
+    "probability_output_names": [
+      "label",
+      "probabilities"
+    ],
+    "parity_source": "up to 128 fitted SVM support vectors reconstructed through the scaler",
+    "parity_rows": 128,
+    "parity_passed": true,
+    "max_probability_error": 1.7881393432617188e-06
+  },
+  "exploratory_evaluation_summary": {
+    "fold_count": 3,
+    "metrics": {
+      "accuracy": {
+        "mean": 0.7990102194525769,
+        "std": 0.024647472326570826,
+        "fold_values": [
+          0.7823529411764706,
+          0.8338557993730408,
+          0.7808219178082192
+        ]
+      },
+      "precision": {
+        "mean": 0.5599183143042792,
+        "std": 0.049303961674410875,
+        "fold_values": [
+          0.5263157894736842,
+          0.6296296296296297,
+          0.5238095238095238
+        ]
+      },
+      "pathological_recall": {
+        "mean": 0.36798463821244654,
+        "std": 0.10270262095059762,
+        "fold_values": [
+          0.2631578947368421,
+          0.5074626865671642,
+          0.3333333333333333
+        ]
+      },
+      "f1_score": {
+        "mean": 0.4400893571547479,
+        "std": 0.08922834953803252,
+        "fold_values": [
+          0.3508771929824561,
+          0.5619834710743802,
+          0.4074074074074074
+        ]
+      },
+      "roc_auc": {
+        "mean": 0.8216404066331768,
+        "std": 0.015755844015311323,
+        "fold_values": [
+          0.82396331738437,
+          0.8396706941483061,
+          0.8012872083668544
+        ]
+      },
+      "specificity": {
+        "mean": 0.9213191757439545,
+        "std": 0.00830715896300025,
+        "fold_values": [
+          0.9318181818181818,
+          0.9206349206349206,
+          0.911504424778761
+        ]
+      }
+    }
+  },
+  "source_manifest_sha256": "3314a3ee12486e56a128d81a3d2ae56d5c360da40ac26630e60c21b3083f22b4"
+}

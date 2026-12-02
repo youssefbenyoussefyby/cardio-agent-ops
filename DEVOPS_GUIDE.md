@@ -15,26 +15,13 @@ Browser ← api-gateway ← agent-orchestrator:8002/explain
 
 The RAG service extracts text from uploaded PDFs, splits it into overlapping chunks, embeds them locally with FastEmbed's ONNX runtime and `sentence-transformers/all-MiniLM-L6-v2`, and indexes them in Qdrant. This avoids installing the full PyTorch stack. The orchestrator runs a LangGraph chain (Analyst → Cardiologist → Auditor): the Analyst structures the acoustic output deterministically, the Cardiologist retrieves passages and writes the explanation, and the Auditor applies guardrails with one bounded revision loop. Retrieved passages are treated as untrusted context and returned as source citations. The explanation is decision support, not a diagnosis. If retrieval is unavailable, the orchestrator can still generate an explanation without guideline claims. If Groq is unavailable or unconfigured, the gateway still returns the acoustic model result.
 
-## 1. Install the ONNX artifact
+## 1. Canonical 26-feature ONNX artifact (migration pending)
 
-To use your own trained classifier, place these files in the repository's `models/` directory:
+The current Audio Engine requires `models/cardio_model_26.onnx` and `models/cardio_model_26.json`, both mounted read-only into the service. This repository does not yet contain that real-data artifact: the confirmed dataset and official validation/model-selection rules are not available in this checkout. Compose therefore leaves the audio-engine unready until the gated artifact is produced. It never falls back to the historical model.
 
-```text
-models/
-  cardio_model.onnx
-  cardio_model.json
-```
+The old `models/cardio_model.onnx` is preserved as a 29-feature legacy artifact with unrecoverable training provenance. Do not rename/copy it into the 26-feature slot.
 
-`cardio_model.json` must describe the exact model contract. Prefer the JSON emitted alongside the ONNX file by the training/export code. The template `models/cardio_model.example.json` shows the supported fields; copy it only if you fill in the correct values:
-
-- `input_type`: `mfcc_vector` for the current 29-value MFCC/statistics feature vector, or `mel_image` for the current 1×64×64 Mel image.
-- `output_type`: `logits` for a two-class neural network output, `probabilities` for a two-class probability output, or `class_labels` when the first ONNX output is the predicted integer class and the second output contains probabilities.
-- `class_names`: exactly two names in ONNX output-index order. Index 0 must be `normal` and index 1 `pathological` for the current pathological-probability calculation.
-- `n_features`: the expected vector length for `mfcc_vector` models (currently 29); omit or set null for `mel_image`.
-
-The preprocessing must match training: mono audio, resampled to 2000 Hz, peak normalized, then padded/truncated to 2 seconds. A compatible ONNX file with mismatched features can load but give invalid predictions.
-
-If you do not provide files in `models/`, the stack will not start the audio engine: the model is **mounted, not baked**. `cardio/models/` is tracked in git and contains the real ONNX (`tp3_svm_c2`, threshold 0.29), so the default `docker compose up` serves it. A startup gate compares the served file's sha256 with `onnx_sha256` in the metadata and refuses to start on drift (`MODEL_SHA256_ENFORCE=1`).
+Once the official fold protocol, train-only validation procedure, and selection criterion are confirmed, generate a candidate from a training fold with `services/audio-engine/src/train_canonical.py`. Candidate output is not production promotion. See [the contract and remaining gates](docs/feature-contract-26.md) and [model lifecycle](MODEL_REPLACEMENT_GUIDE.md).
 
 ## 2. Configure the Groq API key
 
@@ -50,7 +37,7 @@ Only `GROQ_API_KEY` is required; `GROQ_BASE_URL` and `GROQ_MODEL` default to the
 
 ## 3. Build and start the Compose stack
 
-From the repository root. The audio engine mounts `./models` read-only, so `cardio/models/cardio_model.onnx` (tracked in git) is served. A valid `GROQ_API_KEY` is needed for generated explanations; the prediction service can still be exercised without it.
+From the repository root. A valid `GROQ_API_KEY` is needed for generated explanations. Until the versioned 26-feature ONNX and matching metadata are produced and installed under `models/`, the audio-engine health check intentionally reports not ready.
 
 ```powershell
 docker compose config
@@ -116,8 +103,19 @@ The gateway response includes `acoustic_result`, `explanation`, `rag_status`, an
 
 ### Verified end-to-end on this machine (2026-11-12)
 
-Full stack `docker compose up --build -d`, all eight containers up (six healthy
-with a healthcheck; Qdrant has none because its image ships no `curl`/`wget`):
+The historical end-to-end run below used the eight-service Compose stack before
+Redis prediction caching was added. The current Compose file adds an internal,
+ephemeral Redis cache (ninth container); that cache has not been included in
+the historical run's verification results:
+
+The API gateway uses Redis as a best-effort cache for acoustic predictions.
+Its key combines the audio-byte SHA-256 and a serving-contract version digest.
+That digest covers the served ONNX hash, threshold, model input/output metadata,
+preprocessing settings, and inference/preprocessor source hashes. Entries expire
+after `REDIS_CACHE_TTL_SECONDS` (default 3600); Redis uses an in-memory LRU
+policy, has no host-published port or persistent volume, and can be unavailable
+without blocking inference.
+Cache outcomes are exposed in the gateway Prometheus metrics.
 
 | Check | Result |
 |---|---|

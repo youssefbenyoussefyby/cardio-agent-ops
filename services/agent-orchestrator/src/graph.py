@@ -74,10 +74,37 @@ RAG_STATUS = _metrics.RAG_STATUS
 instrument_app = _metrics.instrument_app
 
 
-# Groq exposes an OpenAI-compatible Chat Completions API.
+# Groq and Ollama expose OpenAI-compatible chat endpoints. The provider is
+# selected at deployment time; no model weights are bundled with this service.
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq").strip().lower()
 GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434/v1").rstrip("/")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "").strip()
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "").rstrip("/")
+LLM_MODEL = os.getenv("LLM_MODEL", "").strip()
+LLM_API_KEY = os.getenv("LLM_API_KEY", "").strip()
+if LLM_PROVIDER == "ollama":
+    CHAT_COMPLETIONS_URL = f"{OLLAMA_BASE_URL}/chat/completions"
+    ACTIVE_LLM_MODEL = OLLAMA_MODEL
+    ACTIVE_LLM_API_KEY = "ollama"  # required by Ollama's OpenAI-compatible client contract; unused by Ollama
+    LLM_CONFIGURED = bool(OLLAMA_MODEL)
+elif LLM_PROVIDER == "vllm":
+    CHAT_COMPLETIONS_URL = f"{LLM_BASE_URL}/chat/completions" if LLM_BASE_URL else ""
+    ACTIVE_LLM_MODEL = LLM_MODEL
+    ACTIVE_LLM_API_KEY = LLM_API_KEY
+    LLM_CONFIGURED = bool(CHAT_COMPLETIONS_URL and LLM_MODEL)
+elif LLM_PROVIDER == "groq":
+    CHAT_COMPLETIONS_URL = f"{GROQ_BASE_URL}/chat/completions"
+    ACTIVE_LLM_MODEL = GROQ_MODEL
+    ACTIVE_LLM_API_KEY = GROQ_API_KEY
+    LLM_CONFIGURED = bool(GROQ_API_KEY)
+else:
+    CHAT_COMPLETIONS_URL = ""
+    ACTIVE_LLM_MODEL = ""
+    ACTIVE_LLM_API_KEY = ""
+    LLM_CONFIGURED = False
 RAG_ENGINE_URL = os.getenv("RAG_ENGINE_URL", "").rstrip("/")
 MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", "")
 GRAPH_MODE = os.getenv("GRAPH_MODE", "multi").strip().lower()
@@ -109,8 +136,8 @@ class AcousticResult(BaseModel):
     pathological_probability: float = Field(ge=0, le=1)
     detected_features: list[str] = Field(default_factory=list)
     algorithm: str
-    sampling_rate_hz: int = 2000
-    window_seconds: float = 2.0
+    sampling_rate_hz: int = 44_100
+    window_seconds: float | None = None
 
 
 class ExplainRequest(BaseModel):
@@ -318,7 +345,7 @@ async def _call_llm(
     system: str = SYSTEM_PROMPT,
     temperature: float = 0.2,
 ) -> tuple[str, dict[str, int]]:
-    """One Groq chat-completions call, via a LangChain prompt template.
+    """Call the configured OpenAI-compatible chat-completions provider.
 
     Kept as a single patchable helper so tests and callers never need a live
     provider. Returns ``(text, {"prompt_tokens", "completion_tokens"})``.
@@ -334,10 +361,10 @@ async def _call_llm(
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=5.0)) as client:
         response = await client.post(
-            f"{GROQ_BASE_URL}/chat/completions",
-            headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
+            CHAT_COMPLETIONS_URL,
+            headers={"Authorization": f"Bearer {ACTIVE_LLM_API_KEY}"},
             json={
-                "model": GROQ_MODEL,
+                "model": ACTIVE_LLM_MODEL,
                 "stream": False,
                 "temperature": temperature,
                 "messages": payload_messages,
@@ -353,7 +380,7 @@ async def _call_llm(
         else ""
     )
     if not text:
-        raise ValueError("Groq returned an empty explanation")
+        raise ValueError(f"{LLM_PROVIDER} returned an empty explanation")
     usage = payload.get("usage") or {}
     return text, {
         "prompt_tokens": int(usage.get("prompt_tokens", 0)),
@@ -572,8 +599,8 @@ def _track_explanation(
         with mlflow.start_run(run_name="clinical-explanation"):
             mlflow.log_params(
                 {
-                    "provider": "groq",
-                    "model": GROQ_MODEL,
+                    "provider": LLM_PROVIDER,
+                    "model": ACTIVE_LLM_MODEL,
                     "generation_status": generation_status,
                     "rag_status": rag_status,
                     "graph_mode": graph_mode,
@@ -604,16 +631,16 @@ def _track_explanation(
 # ---------------------------------------------------------------------------
 @app.get("/health")
 async def health() -> dict[str, str]:
-    # Health must not depend on the external LLM so the container reports ready
-    # even before a GROQ_API_KEY is provided.
+    # Health does not depend on loading a model, allowing the API stack to start
+    # while a local Ollama model is being prepared.
     return {
         "status": "healthy",
         "service": "agent-orchestrator",
-        "provider": "groq",
-        "model": GROQ_MODEL,
+        "provider": LLM_PROVIDER,
+        "model": ACTIVE_LLM_MODEL,
         "graph_mode": GRAPH_MODE,
         "agents": "analyst,cardiologist,auditor",
-        "llm_configured": "true" if GROQ_API_KEY else "false",
+        "llm_configured": "true" if LLM_CONFIGURED else "false",
         "rag_configured": "true" if RAG_ENGINE_URL else "false",
         "mlflow_configured": "true" if MLFLOW_TRACKING_URI else "false",
     }
@@ -627,7 +654,7 @@ async def _single_pass(findings: dict[str, Any]) -> ExplainResponse:
     explanation, usage = await _call_llm(prompt)
     return ExplainResponse(
         status="generated",
-        model=GROQ_MODEL,
+        model=ACTIVE_LLM_MODEL or "unconfigured",
         explanation=explanation,
         rag_status=rag_status,
         citations=[Citation(**citation) for citation in citations],
@@ -639,7 +666,7 @@ async def _single_pass(findings: dict[str, Any]) -> ExplainResponse:
 
 @app.post("/explain", response_model=ExplainResponse)
 async def explain(request: ExplainRequest) -> ExplainResponse:
-    if not GROQ_API_KEY:
+    if not LLM_CONFIGURED:
         GRAPH_RUNS.labels(
             graph_mode=GRAPH_MODE, status="not_configured", audit_status="not_run"
         ).inc()
@@ -654,7 +681,10 @@ async def explain(request: ExplainRequest) -> ExplainResponse:
         )
         raise HTTPException(
             status_code=503,
-            detail="Groq explanation is not configured; set GROQ_API_KEY.",
+            detail=(
+                "LLM is not configured: set OLLAMA_MODEL for Ollama, "
+                "LLM_BASE_URL and LLM_MODEL for vLLM, or GROQ_API_KEY for Groq."
+            ),
         )
 
     findings: dict[str, Any] = request.acoustic_result.model_dump()
@@ -751,7 +781,7 @@ async def explain(request: ExplainRequest) -> ExplainResponse:
     )
     return ExplainResponse(
         status="generated",
-        model=GROQ_MODEL,
+        model=ACTIVE_LLM_MODEL or "unconfigured",
         explanation=str(final.get("explanation", "")),
         rag_status=str(final.get("rag_status", "not_configured")),
         citations=[

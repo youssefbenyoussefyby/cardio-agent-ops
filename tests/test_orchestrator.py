@@ -20,8 +20,8 @@ SAMPLE_REQUEST = {
         "pathological_probability": 0.08,
         "detected_features": ["s1", "s2"],
         "algorithm": "decision_tree",
-        "sampling_rate_hz": 2000,
-        "window_seconds": 2.0,
+        "sampling_rate_hz": 44_100,
+        "window_seconds": None,
     }
 }
 
@@ -85,6 +85,61 @@ def test_health_does_not_require_api_key(monkeypatch):
     # LangGraph wiring is advertised even when the LLM is unconfigured.
     assert data["graph_mode"] in {"multi", "single"}
     assert data["agents"] == "analyst,cardiologist,auditor"
+
+
+def test_health_reports_local_ollama_configuration_without_model_download(monkeypatch):
+    graph = _load_graph(
+        monkeypatch,
+        LLM_PROVIDER="ollama",
+        OLLAMA_BASE_URL="http://ollama:11434/v1",
+        OLLAMA_MODEL="cardio-medical-q4",
+    )
+    response = TestClient(graph.app).get("/health")
+    assert response.status_code == 200
+    assert response.json()["provider"] == "ollama"
+    assert response.json()["model"] == "cardio-medical-q4"
+    assert response.json()["llm_configured"] == "true"
+
+
+def test_ollama_chat_uses_openai_compatible_local_endpoint(monkeypatch):
+    import asyncio
+
+    graph = _load_graph(
+        monkeypatch,
+        LLM_PROVIDER="ollama",
+        OLLAMA_BASE_URL="http://ollama:11434/v1",
+        OLLAMA_MODEL="cardio-medical-q4",
+    )
+    requests = []
+
+    class _FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": "Local model response."}}]}
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, **kwargs):
+            requests.append((url, kwargs))
+            return _FakeResponse()
+
+    monkeypatch.setattr(graph.httpx, "AsyncClient", _FakeAsyncClient)
+    text, usage = asyncio.run(graph._call_llm("safe prompt"))
+    assert text == "Local model response."
+    assert usage == {"prompt_tokens": 0, "completion_tokens": 0}
+    assert requests[0][0] == "http://ollama:11434/v1/chat/completions"
+    assert requests[0][1]["json"]["model"] == "cardio-medical-q4"
+    assert requests[0][1]["headers"]["Authorization"] == "Bearer ollama"
 
 
 def test_explain_without_key_returns_503(monkeypatch):

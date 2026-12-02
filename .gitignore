@@ -222,6 +222,43 @@ __marimo__/
 
 # Published model variants (ONNX binaries produced by ML/publish_model.py)
 /models_variants/
+# Small, runnable exploratory artifacts used by the local SVM/Decision Tree selector.
+!/models_variants/
+/models_variants/*
+!/models_variants/Descion_tree/
+/models_variants/Descion_tree/*
+!/models_variants/Descion_tree/cardio_decision_tree_pipeline.joblib
+!/models_variants/Descion_tree/cardio_decision_tree_metadata.json
+!/models_variants/Descion_tree/cardio_model_26.onnx
+!/models_variants/Descion_tree/cardio_model_26.json
+!/models_variants/cardioagent_notebook08_output/
+/models_variants/cardioagent_notebook08_output/*
+!/models_variants/cardioagent_notebook08_output/cardio_model_26.onnx
+!/models_variants/cardioagent_notebook08_output/cardio_model_26.json
+!/models_variants/custom_cnn/
+/models_variants/custom_cnn/*
+!/models_variants/custom_cnn/custom_cnn_final.pt
+!/models_variants/custom_cnn/model_metadata.json
+!/models_variants/custom_cnn/export_onnx.py
+!/models_variants/custom_cnn/custom_cnn_final.onnx
+!/models_variants/custom_cnn/custom_cnn_final.json
+!/models_variants/custom_cnn/custom_cnn_onnx_parity.csv
+!/models_variants/transformer_cnn/
+/models_variants/transformer_cnn/*
+!/models_variants/transformer_cnn/transformer_cnn_final.pt
+!/models_variants/transformer_cnn/export_onnx.py
+!/models_variants/transformer_cnn/transformer_cnn_final.onnx
+!/models_variants/transformer_cnn/transformer_cnn_onnx_parity.csv
+!/models_variants/resnet18/
+/models_variants/resnet18/*
+!/models_variants/resnet18/resnet18_scratch_final.pt
+!/models_variants/resnet18/resnet18_final_model_info.json
+!/models_variants/resnet18/export_onnx.py
+!/models_variants/resnet18/resnet18_scratch_final.onnx
+!/models_variants/resnet18/resnet18_scratch_final.json
+!/models_variants/resnet18/resnet18_onnx_parity.csv
+/models/llm/*.gguf
+/models/llm/adapter*/
 
 # Legacy synthetic trainer output (must never be the deployed model)
 services/audio-engine/models_synthetic/

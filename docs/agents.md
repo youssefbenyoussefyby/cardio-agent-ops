@@ -1,0 +1,3 @@
+# Agents
+
+The Agent Orchestrator uses LangGraph with Analyst, Cardiologist/RAG, and Auditor stages. The Auditor enforces cautious language and bounded revision. It can call Groq, an OpenAI-compatible vLLM endpoint, or local Ollama. The optional `local-llm` Compose profile uses an Ollama container; it does not download or invent model weights. The trained/quantized GGUF and Ollama registration remain pending the ML phase. LLM configuration is required for explanations but not for audio inference. See [models/llm/README.md](../models/llm/README.md) and [IMPLEMENTATION.md](../IMPLEMENTATION.md) for setup and fallback behavior.

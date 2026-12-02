@@ -152,8 +152,11 @@ def run_benchmark(
         sklearn_runs + dl_runs,
         key=lambda item: float(item.get("recall_pathological", 0.0)),
     )
-    onnx_path = output_dir / "cardio_model.onnx"
-    meta_path = output_dir / "cardio_model.json"
+    # This synthetic/legacy benchmark must never emit files that look like the
+    # canonical production artifact. Production export is handled by
+    # train_canonical.py after protocol and validation gates are satisfied.
+    onnx_path = output_dir / "synthetic_benchmark_candidate.onnx"
+    meta_path = output_dir / "synthetic_benchmark_candidate.json"
 
     if winner.get("framework") == "sklearn":
         _export_sklearn_onnx(winner["_fitted"], winner["n_features"], onnx_path)
@@ -165,6 +168,8 @@ def run_benchmark(
         n_features = None
 
     meta = {
+        "lifecycle": "synthetic_benchmark_nonproduction",
+        "production_eligible": False,
         "algorithm": winner["name"],
         "input_type": input_type,
         "output_type": "class_labels" if winner.get("framework") == "sklearn" else "logits",

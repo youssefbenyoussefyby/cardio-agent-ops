@@ -1,10 +1,69 @@
 {
-  "algorithm": "replace-with-your-model-name",
+  "model_version": "REPLACE_WITH_ONNX_SHA256_PREFIX",
+  "lifecycle": "production_26",
+  "feature_contract_version": "mfcc_mean_std_26_v1",
+  "algorithm": "REPLACE_WITH_SELECTED_CLASSIFIER",
   "input_type": "mfcc_vector",
-  "output_type": "logits",
-  "n_features": 29,
-  "class_names": ["normal", "pathological"],
-  "pathological_recall": null,
-  "selection_metric": "recall_pathological",
-  "notes": "Template only. Use metadata exported with the trained ONNX model and verify the input/output contract."
+  "output_type": "probabilities",
+  "n_features": 26,
+  "feature_names": [
+    "mfcc_1_mean",
+    "mfcc_2_mean",
+    "mfcc_3_mean",
+    "mfcc_4_mean",
+    "mfcc_5_mean",
+    "mfcc_6_mean",
+    "mfcc_7_mean",
+    "mfcc_8_mean",
+    "mfcc_9_mean",
+    "mfcc_10_mean",
+    "mfcc_11_mean",
+    "mfcc_12_mean",
+    "mfcc_13_mean",
+    "mfcc_1_std",
+    "mfcc_2_std",
+    "mfcc_3_std",
+    "mfcc_4_std",
+    "mfcc_5_std",
+    "mfcc_6_std",
+    "mfcc_7_std",
+    "mfcc_8_std",
+    "mfcc_9_std",
+    "mfcc_10_std",
+    "mfcc_11_std",
+    "mfcc_12_std",
+    "mfcc_13_std"
+  ],
+  "class_names": [
+    "normal",
+    "pathological"
+  ],
+  "onnx_sha256": "REPLACE_WITH_EXPORTED_ONNX_SHA256",
+  "preprocessing": {
+    "sample_rate_hz": 44100,
+    "n_mfcc": 13,
+    "n_fft": 2048,
+    "hop_length": 512,
+    "window_policy": "complete recording; no fixed crop or manual zero padding",
+    "pcm_normalization": "SoundFile float32 decode; integer PCM scaled by decoder",
+    "peak_normalization": false,
+    "mono_policy": "arithmetic channel mean after PCM-to-float conversion",
+    "aggregation": "coefficient-wise mean then population std (ddof=0) over frames"
+  },
+  "training": {
+    "dataset_source": null,
+    "fold_protocol": null,
+    "candidate_id": null,
+    "hyperparameters": null,
+    "validation_metric": null,
+    "final_training_policy": null,
+    "random_seed": null
+  },
+  "versions": {
+    "numpy": null,
+    "librosa": null,
+    "scikit-learn": null,
+    "skl2onnx": null,
+    "onnxruntime": null
+  }
 }

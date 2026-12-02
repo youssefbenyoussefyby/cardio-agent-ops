@@ -1,0 +1,35 @@
+{
+  "project": "CardioAgent-Ops",
+  "model_family": "Custom CNN",
+  "model_name": "custom_cnn",
+  "architecture": {
+    "input": "1x64x64",
+    "conv_blocks": [
+      "Conv 1->16 + BatchNorm + ReLU + MaxPool",
+      "Conv 16->32 + BatchNorm + ReLU + MaxPool",
+      "Conv 32->64 + BatchNorm + ReLU"
+    ],
+    "adaptive_pool": "AdaptiveAvgPool2d(1,1)",
+    "dropout": 0.3,
+    "classifier": "Linear 64->2"
+  },
+  "configuration": {
+    "learning_rate": 0.001,
+    "epochs": 8,
+    "batch_size": 32,
+    "weight_decay": 0.0001,
+    "dropout": 0.3
+  },
+  "seed": 42,
+  "device": "cpu",
+  "training_rows": 858,
+  "training_class_distribution": {
+    "0": 661,
+    "1": 197
+  },
+  "validation_method": "80/20 stratified split",
+  "final_training": "all official CCNN training cache samples after exact image+label deduplication",
+  "test_method": "Fold 1, Fold 2, Fold 3 evaluated separately",
+  "test_used_for_training": false,
+  "phase_6_status": "exploratory source; selected configuration reused for final training"
+}

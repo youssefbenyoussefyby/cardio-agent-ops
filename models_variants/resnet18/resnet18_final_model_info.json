@@ -1,0 +1,24 @@
+{
+  "model": "ResNet18 Scratch",
+  "input_shape": [
+    1,
+    64,
+    64
+  ],
+  "num_classes": 2,
+  "trainable_parameters": 2794978,
+  "optimizer": "AdamW",
+  "learning_rate": 0.0005,
+  "weight_decay": 0.0001,
+  "epochs": 8,
+  "batch_size": 32,
+  "seed": 42,
+  "device": "cpu",
+  "preprocessing": "MFCC .data -> per-sample standardization -> bilinear resize to 64x64",
+  "training_source": "train_kfold1 + train_kfold2 + train_kfold3",
+  "test_source": "test_kfold1 + test_kfold2 + test_kfold3",
+  "best_fold": 3,
+  "final_training_samples": 2845,
+  "final_training_time_sec": 817.7398457527161,
+  "onnx_path": null
+}

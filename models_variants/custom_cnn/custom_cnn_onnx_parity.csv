@@ -1,0 +1,2 @@
+model,input_shape,output_shape,max_abs_error,mean_abs_error,status
+custom_cnn_final,"(4, 1, 64, 64)","(4, 2)",3.814697265625e-06,2.1457672119140625e-06,PASS

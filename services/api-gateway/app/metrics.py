@@ -51,3 +51,10 @@ GATEWAY_EXPLANATIONS = Counter(
     ["status", "audit_status"],
     registry=REGISTRY,
 )
+
+GATEWAY_PREDICTION_CACHE = Counter(
+    "cardio_gateway_prediction_cache_total",
+    "Audio prediction cache lookups by outcome.",
+    ["outcome"],
+    registry=REGISTRY,
+)

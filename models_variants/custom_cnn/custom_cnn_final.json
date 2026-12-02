@@ -1,0 +1,34 @@
+{
+  "model_name": "custom_cnn_final",
+  "model_family": "Custom CNN",
+  "input_type": "mel_image",
+  "input_shape": [
+    null,
+    1,
+    64,
+    64
+  ],
+  "output_type": "logits",
+  "class_names": [
+    "normal",
+    "pathological"
+  ],
+  "n_features": null,
+  "onnx_sha256": "cc3bdbd4298bdb1f8ed49e6428a8d5335901ccf884cfe2731010e697b904fe9f",
+  "source_weights_sha256": "e222bcc56562993a01a1d749db594b21251a705c9514b106ff7efc4ba43eae70",
+  "source_metadata_sha256": "9171de27f300796e95b26ed778c2271a41cb0227fb2c47f7dbea8cf7d7c7c538",
+  "source_architecture": {
+    "input": "1x64x64",
+    "conv_blocks": [
+      "Conv 1->16 + BatchNorm + ReLU + MaxPool",
+      "Conv 16->32 + BatchNorm + ReLU + MaxPool",
+      "Conv 32->64 + BatchNorm + ReLU"
+    ],
+    "adaptive_pool": "AdaptiveAvgPool2d(1,1)",
+    "dropout": 0.3,
+    "classifier": "Linear 64->2"
+  },
+  "training_protocol_status": "exploratory source; selected configuration reused for final training",
+  "training_preprocessing_provenance": "Input image contract is 1x64x64; exact WAV-to-Mel generation settings are not recorded in this metadata.",
+  "parity_report": "custom_cnn_onnx_parity.csv"
+}

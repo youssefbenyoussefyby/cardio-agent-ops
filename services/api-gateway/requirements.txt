@@ -5,3 +5,4 @@ pydantic>=2.0.0
 httpx>=0.27.0
 # Prometheus metrics endpoint (scraped by the Prometheus container).
 prometheus-fastapi-instrumentator==7.0.0
+redis==8.2.0

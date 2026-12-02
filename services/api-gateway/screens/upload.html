@@ -12,6 +12,7 @@
   <main class="page-shell">
     <header class="topbar">
       <a class="brand" href="/" aria-label="CardioAgent home"><span class="brand-mark" aria-hidden="true">♥</span> CardioAgent<span class="brand-light">Ops</span></a>
+      <a class="tool-link" href="http://localhost:5540" target="_blank" rel="noopener noreferrer">Redis status &amp; keys ↗</a>
       <span class="service-status"><span class="status-dot"></span> Gateway ready</span>
     </header>
 
@@ -23,6 +24,14 @@
 
     <section class="upload-card" aria-label="WAV file upload">
       <form id="upload-form">
+        <div class="model-select-row">
+          <label for="model-variant">Audio model</label>
+          <select id="model-variant" name="model_variant">
+            <option value="svm_rbf">SVM RBF · exploratory candidate</option>
+            <option value="decision_tree">Decision Tree · exploratory</option>
+          </select>
+          <small>Side-by-side candidate comparison; selecting a model does not make it the official production choice.</small>
+        </div>
         <label class="drop-zone" id="drop-zone" for="audio-file">
           <span class="upload-icon" aria-hidden="true">
             <svg viewBox="0 0 48 48" fill="none"><path d="M24 31V9m0 0-8 8m8-8 8 8M10 29v9a3 3 0 0 0 3 3h22a3 3 0 0 0 3-3v-9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>

@@ -1,4 +1,7 @@
 {
+  "lifecycle": "legacy_29",
+  "production_eligible": false,
+  "provenance_status": "historical artifact; exact training provenance not recoverable",
   "algorithm": "svm_rbf",
   "candidate": "tp3_svm_c2",
   "source": "TP3",

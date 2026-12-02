@@ -1,6 +1,8 @@
 # CardioAgent-Ops — end-to-end test guide
 
-Everything below runs on **Docker only** (8 containers). PowerShell, from
+> **Model migration status: PARTIAL.** Existing Docker test commands and expected model details in this guide describe the historical 29-feature deployment. The Audio Engine now requires `models/cardio_model_26.onnx`, which is not present until the dataset and official preprocessing/evaluation rules are reconciled. See [the current contract and blockers](docs/feature-contract-26.md). Unit/API tests pass, but a real-model Compose smoke test cannot pass until that artifact exists.
+
+Everything below runs on **Docker only** (9 containers). PowerShell, from
 `C:\Users\Dell\Desktop\cardio-agent-ops\cardio`.
 
 | Container | Host URL | Health |
@@ -13,6 +15,7 @@ Everything below runs on **Docker only** (8 containers). PowerShell, from
 | `cardio-mlflow-server` | http://localhost:5000 | `/health` |
 | `cardio-prometheus` | http://localhost:9090 | `/-/healthy` |
 | `cardio-grafana` | http://localhost:3000 | `/api/health` |
+| `cardio-redis` | internal only, port 6379 | `redis-cli ping` |
 
 ```powershell
 $REPO = "C:\Users\Dell\Desktop\cardio-agent-ops"
@@ -29,7 +32,7 @@ cd "$REPO\cardio"
 docker compose ps
 ```
 
-Expect **8 containers**, 7 of them `healthy` (Qdrant has no healthcheck by
+Expect **9 containers**, 8 of them `healthy` (Qdrant has no healthcheck by
 design — its image ships no `curl`/`wget`).
 
 If something is not up:
@@ -238,6 +241,22 @@ Grafana panels and the Prometheus graphs light up:
 - *RAG status seen by the cardiologist* → retrieved / no_results
 - *Guideline retrievals*, *Gateway analyses by status* → analysed
 
+To verify Redis caching, send the same WAV a second time, then inspect the
+gateway's cache counter. The cache key includes the recording hash and the
+audio-engine serving-contract version (ONNX, threshold, and preprocessing):
+
+```powershell
+curl.exe --fail --silent --show-error -F "file=@$TMP\sample.wav" `
+  http://localhost:8000/analyze_pcg -o NUL
+$cacheMetrics = (Invoke-WebRequest http://localhost:8000/metrics).Content
+if ($cacheMetrics -notmatch 'cardio_gateway_prediction_cache_total\{outcome="hit"\}\s+[1-9]') {
+  throw "No Redis prediction-cache hit was recorded."
+}
+```
+
+Changing the served model or its threshold/preprocessing contract produces a
+different cache version and causes a miss.
+
 ### 6.1 Full gateway audit (8 checks)
 
 ```powershell
@@ -306,9 +325,9 @@ Start-Sleep -Seconds 60
 docker compose ps
 ```
 
-All 8 containers must come back healthy, and the Phase 6 request must still
-work: the ONNX model, the Qdrant collection and the MLflow runs live in
-volumes, not in the container filesystem.
+All 9 containers must come back up (8 report healthy; Qdrant has no
+healthcheck). The Phase 6 request must still work: the ONNX model, the Qdrant
+collection and the MLflow runs live in volumes, not in the container filesystem.
 
 ---
 
@@ -333,6 +352,6 @@ Expected: **37 passed**.
 | Grafana login rejected | password changed | read `GRAFANA_ADMIN_PASSWORD` from `.env` |
 | Grafana panels empty | no traffic yet | run the Phase 6 request, then wait one scrape (15 s) |
 | Gateway unreachable from the host | `wslrelay` owns port 8000 | run the gateway checks inside `cardio_docker-network` (Phase 6) |
-| `/explain` returns 503 | no `GROQ_API_KEY` | set it in `cardio\.env`, `docker compose up -d --force-recreate agent-orchestrator` |
+| `/explain` returns 503 | provider is not configured or local model name is empty | configure `LLM_PROVIDER` and model/key settings in `.env`; for Ollama, register the GGUF and start `docker compose --profile local-llm up -d --force-recreate agent-orchestrator ollama` |
 | `citations: 0` | vector store empty | ingest a PDF (Phase 5.2) |
 | First inference ~30 s | ONNX warmup | later calls are 5–35 ms |

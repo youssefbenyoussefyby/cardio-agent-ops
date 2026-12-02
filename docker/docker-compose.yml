@@ -35,11 +35,12 @@ services:
       - "8001"
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow-server:5000
-      - MODEL_PATH=/app/models/cardio_model.onnx
-      - MODEL_META_PATH=/app/models/cardio_model.json
-      - TARGET_SR=2000
-      - WINDOW_SECONDS=2
+      - MODEL_PATH=/app/models/cardio_model_26.onnx
+      - MODEL_META_PATH=/app/models/cardio_model_26.json
       - MODEL_DIR=/app/models
+    volumes:
+      # Persistent host artifact directory, read-only inside the inference service.
+      - ../models:/app/models:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
       interval: 30s
@@ -84,7 +85,7 @@ services:
     container_name: cardio-api-gateway
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8005:8000"
     environment:
       - AUDIO_ENGINE_URL=http://audio-engine:8001
       - ORCHESTRATOR_URL=http://agent-orchestrator:8002

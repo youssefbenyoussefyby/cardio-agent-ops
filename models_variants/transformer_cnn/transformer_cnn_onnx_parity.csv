@@ -1,0 +1,2 @@
+model,input_shape,output_shape,max_abs_error,mean_abs_error,status
+transformer_cnn_final,"(4, 1, 64, 64)",unavailable (architecture forward failed),,,FAIL

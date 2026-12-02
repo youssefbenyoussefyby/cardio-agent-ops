@@ -1,0 +1,3 @@
+# Production
+
+**Current status: not ready for acoustic production inference.** Compose now requires `cardio_model_26.onnx`; that artifact is not present yet. The previous 29-feature ONNX remains legacy and is rejected by the new Audio Engine. The existing production path is Docker Compose: mounted ONNX model → Audio Engine → API Gateway → Redis cache → LangGraph orchestrator → RAG Engine/Qdrant. Redis keys include the audio digest and model version; cache failures fall back to inference. Replace ONNX/model metadata as one compatible artifact set. See [MODEL_REPLACEMENT_GUIDE.md](../MODEL_REPLACEMENT_GUIDE.md).

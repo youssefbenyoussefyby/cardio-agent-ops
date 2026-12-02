@@ -1,7 +1,7 @@
 # Service 3 — audio-engine
 # The ONNX model is NOT baked. `cardio/models` is mounted read-only at
-# /app/models by docker-compose; a startup sha256 gate proves the served file
-# matches its metadata.
+# /app/models by docker-compose; the runtime requires the versioned canonical
+# 26-feature artifact and will never fall back to the legacy 29-feature model.
 
 FROM python:3.11-slim AS builder
 
@@ -26,10 +26,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --timeout 120 --retries 10 --user -r requirements.txt
 
 COPY src/ ./src/
-# Intentional: do NOT train a placeholder model here. The deployed ONNX is
-# mounted at /app/models from `cardio/models` (or cardio/models_variants via
-# docker-compose.variant.yml). A startup sha256 gate (MODEL_SHA256_ENFORCE=1)
-# guarantees the served file matches its metadata.
+# Intentional: do NOT train a placeholder model here. The versioned canonical
+# ONNX and its metadata must be mounted under /app/models. The runtime checks
+# the feature contract, input shape, and ONNX SHA-256 before loading it.
 
 FROM python:3.11-slim AS runner
 
@@ -40,10 +39,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app \
     PATH="/home/appuser/.local/bin:${PATH}" \
     MODEL_DIR=/app/models \
-    MODEL_PATH=/app/models/cardio_model.onnx \
-    MODEL_META_PATH=/app/models/cardio_model.json \
-    TARGET_SR=2000 \
-    WINDOW_SECONDS=2
+    MODEL_PATH=/app/models/cardio_model_26.onnx \
+    MODEL_META_PATH=/app/models/cardio_model_26.json
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libsndfile1 \

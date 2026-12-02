@@ -4,17 +4,106 @@ networks:
 
 volumes:
   qdrant_data:
+  # Prediction cache is intentionally ephemeral; ONNX model version is part of every cache key.
   mlflow_data:
   pcg_uploads:
   embedding_model_cache:
   prometheus_data:
   grafana_data:
+  ollama_models:
+  cardio_model_artifacts:
+    name: cardioagent_model_artifacts
+  redisinsight_data:
 
 # --- shared hardening -----------------------------------------------------
 # x-restart: &restart   # anchor not used directly; every service restarts unless-stopped
 # Common security defaults are applied per-service below.
 
 services:
+  # Optional local LLM runtime. Activate with `docker compose --profile local-llm up`.
+  # Model weights remain an explicit user artifact; none are downloaded at startup.
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    container_name: cardio-ollama
+    profiles: ["local-llm"]
+    restart: unless-stopped
+    expose:
+      - "11434"
+    environment:
+      - OLLAMA_HOST=0.0.0.0:11434
+      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-5m}
+    volumes:
+      - ollama_models:/root/.ollama
+      - ./models/llm:/models:ro
+    networks:
+      - docker-network
+    mem_limit: ${OLLAMA_MEMORY_LIMIT:-12g}
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional, ephemeral audio-prediction cache. It is internal to the compose network.
+  redis:
+    image: redis:8.2.0-alpine
+    container_name: cardio-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "192mb", "--maxmemory-policy", "allkeys-lru"]
+    expose:
+      - "6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - docker-network
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    stop_grace_period: 10s
+    read_only: true
+    tmpfs:
+      - /data:rw,noexec,nosuid,size=16m,mode=0700
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Local-only browser UI for Redis health, keys, and server information.
+  redis-insight:
+    image: redis/redisinsight:latest
+    container_name: cardio-redis-insight
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5540:5540"
+    environment:
+      - RI_REDIS_HOST=redis
+      - RI_REDIS_PORT=6379
+      - RI_REDIS_ALIAS=CardioAgent Redis cache
+      - RI_REDIS_DB=0
+    volumes:
+      - redisinsight_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - docker-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   # Service 1: Vector database (Qdrant) — RAG guideline store.
   vector-db:
     image: qdrant/qdrant:v1.8.4
@@ -39,9 +128,8 @@ services:
 
   # Service 2: Audio Preprocessing & ONNX Inference Engine.
   #
-  # The deployed ONNX is MOUNTED (not baked): ./models -> /app/models:ro.
-  # MODEL_SHA256_ENFORCE=1 makes the container refuse to start unless the
-  # served cardio_model.onnx sha256 matches the hash in cardio_model.json.
+  # The versioned canonical 26-feature ONNX is MOUNTED (not baked):
+  # ./models -> /app/models:ro. There is no fallback to the legacy 29-feature model.
   audio-engine:
     build:
       context: ./services/audio-engine
@@ -55,11 +143,8 @@ services:
       - "8001"
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow-server:5000
-      - MODEL_PATH=/app/models/cardio_model.onnx
-      - MODEL_META_PATH=/app/models/cardio_model.json
-      - MODEL_SHA256_ENFORCE=1
-      - TARGET_SR=2000
-      - WINDOW_SECONDS=2
+      - MODEL_PATH=/app/models/cardio_model_26.onnx
+      - MODEL_META_PATH=/app/models/cardio_model_26.json
       - MODEL_DIR=/app/models
     volumes:
       - ./models:/app/models:ro
@@ -139,6 +224,12 @@ services:
       - GROQ_API_KEY=${GROQ_API_KEY:-}
       - GROQ_BASE_URL=${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
       - GROQ_MODEL=${GROQ_MODEL:-openai/gpt-oss-120b}
+      - LLM_PROVIDER=${LLM_PROVIDER:-ollama}
+      - OLLAMA_BASE_URL=http://ollama:11434/v1
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - LLM_MODEL=${LLM_MODEL:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
       - GRAPH_MODE=${GRAPH_MODE:-multi}
       - GRAPH_MAX_REVISIONS=${GRAPH_MAX_REVISIONS:-1}
       - RAG_ENGINE_URL=http://rag-engine:8003
@@ -174,11 +265,15 @@ services:
     container_name: cardio-api-gateway
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8005:8000"
     environment:
       - AUDIO_ENGINE_URL=http://audio-engine:8001
       - ORCHESTRATOR_URL=http://agent-orchestrator:8002
+      - REDIS_URL=redis://redis:6379/0
+      - REDIS_CACHE_TTL_SECONDS=${REDIS_CACHE_TTL_SECONDS:-3600}
     depends_on:
+      redis:
+        condition: service_started
       audio-engine:
         condition: service_healthy
       agent-orchestrator:

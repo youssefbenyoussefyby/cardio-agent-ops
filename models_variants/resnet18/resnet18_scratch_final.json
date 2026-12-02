@@ -1,0 +1,23 @@
+{
+  "model_name": "resnet18_scratch_final",
+  "model_family": "ResNet18 Scratch",
+  "input_type": "mfcc_resized_image",
+  "input_shape": [
+    null,
+    1,
+    64,
+    64
+  ],
+  "output_type": "logits",
+  "num_classes": 2,
+  "onnx_sha256": "f20d60e2e397c9336e19c7dac27b6bde3de99272e48645d6ad6cdda6bd699522",
+  "source_weights_sha256": "184e2cd3b45543a7d0e131faea41ff7bf02d6a8247005e44ec344f11ad06a48f",
+  "source_model_info_sha256": "e42d0dce3573dd60adbeeba08f1250dba40e929ee02e0a4a656f97f02dcc94b9",
+  "training_preprocessing": "MFCC .data -> per-sample standardization -> bilinear resize to 64x64",
+  "architecture_reconstruction": "Half-width ResNet18 inferred from state-dict keys and exact trainable parameter count; original training source code was not included, so stride/pooling implementation is not independently confirmed.",
+  "parameter_count": 2794978,
+  "training_source": "train_kfold1 + train_kfold2 + train_kfold3",
+  "training_samples": 2845,
+  "official_selection_status": "not determined by ONNX export",
+  "parity_report": "resnet18_onnx_parity.csv"
+}

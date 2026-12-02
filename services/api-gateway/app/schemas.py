@@ -14,7 +14,7 @@ class PCGAnalysisResponse(BaseModel):
     filename: str = Field(..., description="Uploaded audio filename")
     file_size_bytes: int = Field(..., description="Size of the audio file in bytes")
     audio_format: str = Field(default="WAV", description="Validated audio container format")
-    sampling_rate_target_hz: int = Field(default=2000, description="Target sampling rate for audio engine")
+    sampling_rate_target_hz: int = Field(default=44_100, description="Canonical audio-engine preprocessing sample rate")
     message: str = Field(..., description="Informational message or dispatch state")
     details: Optional[Dict[str, Any]] = Field(default=None, description="Diagnostic or routing metadata")
     acoustic_result: Optional[Dict[str, Any]] = None

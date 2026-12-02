@@ -23,16 +23,19 @@ class AcousticInferenceResponse(BaseModel):
     threshold: Optional[float] = Field(
         default=None, description="Operating point applied to pathological_probability"
     )
-    sampling_rate_hz: int = 2000
-    window_seconds: float = 2.0
+    sampling_rate_hz: int = 44_100
+    window_seconds: Optional[float] = None
     inference_ms: float
     preprocessing: Dict[str, Any] = Field(default_factory=dict)
 
 
 class ModelInfoResponse(BaseModel):
+    model_variant: Optional[str] = None
     algorithm: str
     input_type: str
     n_features: Optional[int] = None
+    feature_contract_version: Optional[str] = None
+    feature_names: List[str] = Field(default_factory=list)
     class_names: List[str]
     candidate: Optional[str] = None
     threshold: Optional[float] = None
@@ -40,6 +43,8 @@ class ModelInfoResponse(BaseModel):
     pathological_precision: Optional[float] = None
     specificity: Optional[float] = None
     onnx_sha256: Optional[str] = None
+    model_version: Optional[str] = None
+    preprocessing: Dict[str, Any] = Field(default_factory=dict)
     model_path: str
     notes: Optional[str] = None
 

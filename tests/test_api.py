@@ -25,7 +25,7 @@ def test_analyze_pcg_valid_wav(client, valid_wav_bytes):
     assert data["filename"] == "normal_s1_s2.wav"
     assert data["file_size_bytes"] == len(valid_wav_bytes)
     assert data["audio_format"] == "WAV"
-    assert data["sampling_rate_target_hz"] == 2000
+    assert data["sampling_rate_target_hz"] == 44_100
     assert "details" in data
 
 
@@ -157,3 +157,105 @@ def test_analyze_pcg_forwards_agent_metadata(client, valid_wav_bytes, monkeypatc
     assert data["details"]["audit_status"] == "approved"
     assert data["rag_status"] == "retrieved"
     assert data["citations"][0]["title"] == "Cardiology guideline"
+
+
+def test_prediction_cache_keys_include_audio_and_model_version():
+    from app.main import prediction_cache_key
+
+    first = prediction_cache_key(b"same wav", "model-sha-a")
+    assert first == prediction_cache_key(b"same wav", "model-sha-a")
+    assert first != prediction_cache_key(b"different wav", "model-sha-a")
+    assert first != prediction_cache_key(b"same wav", "model-sha-b")
+
+
+def test_prediction_cache_hit_and_model_version_invalidation(
+    client, valid_wav_bytes, monkeypatch
+):
+    import app.main as gateway
+
+    model_versions = iter([
+        {"sha": "model-sha-a", "version": "serving-version-a"},
+        {"sha": "model-sha-a", "version": "serving-version-a"},
+        {"sha": "model-sha-b", "version": "serving-version-b"},
+    ])
+    current_model = {"value": None}
+    audio_calls = []
+    cache_store = {}
+
+    class _FakeCache:
+        async def get(self, key):
+            return cache_store.get(key)
+
+        async def set(self, key, value, ex=None):
+            cache_store[key] = value
+
+    class _FakeResponse:
+        def __init__(self, payload, status_code=200):
+            self._payload = payload
+            self.status_code = status_code
+            self.is_error = status_code >= 400
+            self.is_success = status_code < 400
+            self.text = ""
+
+        def json(self):
+            return self._payload
+
+        def raise_for_status(self):
+            if self.is_error:
+                raise AssertionError("unexpected fake HTTP error")
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, **kwargs):
+            assert url.endswith("/model")
+            current_model["value"] = next(model_versions)
+            return _FakeResponse({"onnx_sha256": current_model["value"]["sha"],
+                                  "model_version": current_model["value"]["version"]})
+
+        async def post(self, url, **kwargs):
+            if url.endswith("/analyze"):
+                audio_calls.append(url)
+                return _FakeResponse({
+                    "predicted_class": "normal",
+                    "confidence": 0.9,
+                    "pathological_probability": 0.1,
+                    "detected_features": [],
+                    "algorithm": "svm_rbf",
+                    "model_sha256": current_model["value"]["sha"],
+                    "threshold": 0.29,
+                })
+            return _FakeResponse({
+                "status": "unavailable",
+                "explanation": None,
+                "rag_status": "not_configured",
+                "citations": [],
+                "agents": [],
+                "graph_mode": "single",
+                "audit_status": "not_run",
+            })
+
+    monkeypatch.setattr(gateway, "AUDIO_ENGINE_URL", "http://audio-engine:8001")
+    monkeypatch.setattr(gateway, "ORCHESTRATOR_URL", "http://agent-orchestrator:8002")
+    monkeypatch.setattr(gateway, "REDIS_URL", "redis://redis:6379/0")
+    monkeypatch.setattr(gateway, "get_redis_client", lambda: _FakeCache())
+    monkeypatch.setattr(gateway.httpx, "AsyncClient", _FakeAsyncClient)
+
+    def analyze():
+        return client.post(
+            "/analyze_pcg",
+            files={"file": ("pcg.wav", io.BytesIO(valid_wav_bytes), "audio/wav")},
+        )
+
+    first = analyze()
+    second = analyze()
+    third = analyze()
+    assert [first.status_code, second.status_code, third.status_code] == [200, 200, 200]
+    assert len(audio_calls) == 2  # second call hits; a changed model digest misses

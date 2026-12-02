@@ -48,6 +48,35 @@ The embedding model identifier is included in Qdrant payloads so retrieval does
 not mix vectors from different models. Re-embed the corpus when changing the
 model or FastEmbed version.
 
+## Evaluate retrieval quality
+
+The evaluator requires a gold JSONL supplied by the project owner. Each line
+must contain a `query` and a non-empty `relevant_sources` list of exact source
+URLs or titles as returned by `/retrieve`; an optional per-row `k` overrides
+the command's default. Example schema (replace with reviewed, real labels):
+
+```json
+{"query":"<reviewed retrieval query>","relevant_sources":["<exact source URL or title>"]}
+```
+
+Run it after ingesting the evaluation corpus:
+
+```powershell
+python services/rag-engine/src/evaluate.py `
+  --base-url http://localhost:8003 `
+  --gold-jsonl C:\path\to\reviewed-gold.jsonl `
+  --output-json C:\path\to\rag-evaluation.json `
+  --top-k 4 `
+  --mlflow-tracking-uri http://localhost:5000
+```
+
+The report includes macro precision@k, recall@k, reciprocal rank, and NDCG@k.
+Matching is exact (source URL when present, otherwise title); no fuzzy matching
+or synthetic relevance labels are used. The report omits query and source text;
+MLflow receives the gold-file SHA-256, case count, and aggregate metrics. This
+tool has not produced project results until a real corpus and reviewed gold set
+are supplied and run.
+
 ## Tracking and privacy
 
 MLflow is required for successful ingestion and retrieval requests. Runs in the

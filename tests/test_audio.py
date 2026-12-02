@@ -1,75 +1,109 @@
+import io
+
+import librosa
 import numpy as np
+import pytest
+import soundfile as sf
 from src.preprocessor import (
-    normalize_signal,
-    pad_or_truncate,
-    extract_features
+    FEATURE_CONTRACT_VERSION,
+    FEATURE_NAMES,
+    N_FEATURES,
+    TARGET_SR,
+    FeatureContractError,
+    extract_features,
+    extract_mfcc_matrix,
+    extract_mfcc_vector,
+    load_wav_bytes,
+    prepare_signal,
+    vectorize_mfcc_matrix,
 )
 
 
-def test_normalize_signal():
-    """Verifies that audio signal amplitude is peak-normalized to [-1.0, 1.0]."""
-    raw_signal = np.array([-2000.0, 1000.0, 5000.0, -4000.0], dtype=np.float32)
-    normalized = normalize_signal(raw_signal)
-
-    assert np.isclose(np.max(normalized), 1.0)
-    assert np.all(normalized >= -1.0)
-    assert np.all(normalized <= 1.0)
+def _wav_bytes(samples, sample_rate, subtype="PCM_16"):
+    buffer = io.BytesIO()
+    sf.write(buffer, samples, sample_rate, format="WAV", subtype=subtype)
+    return buffer.getvalue()
 
 
-def test_normalize_zero_signal():
-    """Verifies that silence / all-zero signal does not cause divide by zero."""
-    zero_signal = np.zeros(100, dtype=np.float32)
-    normalized = normalize_signal(zero_signal)
-    assert np.all(normalized == 0.0)
+def test_feature_contract_names_and_parameters():
+    assert FEATURE_CONTRACT_VERSION == "mfcc_mean_std_26_v1"
+    assert len(FEATURE_NAMES) == N_FEATURES == 26
+    assert FEATURE_NAMES[0] == "mfcc_1_mean"
+    assert FEATURE_NAMES[12] == "mfcc_13_mean"
+    assert FEATURE_NAMES[13] == "mfcc_1_std"
+    assert FEATURE_NAMES[-1] == "mfcc_13_std"
+    assert TARGET_SR == 44_100
 
 
-def test_pad_signal():
-    """Verifies that a short signal is zero-padded to target length."""
-    short_signal = np.ones(1000, dtype=np.float32)
-    padded = pad_or_truncate(short_signal, target_length=2000)
-    assert len(padded) == 2000
-    assert np.all(padded[:1000] == 1.0)
-    assert np.all(padded[1000:] == 0.0)
+def test_vectorization_order_population_std_and_shape():
+    matrix = np.arange(13 * 7, dtype=np.float32).reshape(13, 7)
+    result = vectorize_mfcc_matrix(matrix)
+    expected = np.concatenate([matrix.mean(axis=1), matrix.std(axis=1, ddof=0)])
+    assert result.dtype == np.float32
+    assert result.shape == (26,)
+    np.testing.assert_array_equal(result, expected)
 
 
-def test_truncate_signal():
-    """Verifies that a long signal is truncated to target length."""
-    long_signal = np.arange(5000, dtype=np.float32)
-    truncated = pad_or_truncate(long_signal, target_length=2000)
-    assert len(truncated) == 2000
-    assert np.array_equal(truncated, np.arange(2000, dtype=np.float32))
+@pytest.mark.parametrize("bad", [np.zeros(13), np.zeros((12, 30)), np.zeros((13, 0))])
+def test_invalid_mfcc_matrix_is_rejected(bad):
+    with pytest.raises(FeatureContractError):
+        vectorize_mfcc_matrix(bad)
 
 
-def test_extract_features():
-    """Verifies acoustic feature extraction summary dictionary."""
-    t = np.linspace(0, 1, 2000, endpoint=False)
-    # Synthetic sine wave simulating 50Hz heart sound tone
-    synthetic_pcg = np.sin(2 * np.pi * 50 * t).astype(np.float32)
-    features = extract_features(synthetic_pcg, sr=2000)
-
-    assert features["sample_rate"] == 2000
-    assert features["length_samples"] == 2000
-    assert features["duration_seconds"] == 1.0
-    assert "rms_energy" in features
-    assert "zero_crossing_rate" in features
-    assert features["rms_energy"] > 0
+def test_extract_mfcc_vector_has_exactly_26_values():
+    t = np.arange(TARGET_SR, dtype=np.float32) / TARGET_SR
+    signal = (0.2 * np.sin(2 * np.pi * 80 * t)).astype(np.float32)
+    matrix = extract_mfcc_matrix(signal)
+    vector = extract_mfcc_vector(signal)
+    assert matrix.shape[0] == 13
+    assert vector.shape == (26,)
+    np.testing.assert_array_equal(vector[:13], matrix.mean(axis=1))
+    np.testing.assert_array_equal(vector[13:], matrix.std(axis=1, ddof=0))
 
 
-def test_window_signal_two_seconds():
-    """Assignment constraint: analysis windows are 2 s (or 5 s) at 2000 Hz."""
-    from src.preprocessor import window_signal
+def test_integer_stereo_pcm_is_scaled_before_downmix():
+    frames = np.array([[16384, -16384], [8192, 0], [-32768, 32767]], dtype=np.int16)
+    wav = _wav_bytes(frames, 8_000, subtype="PCM_16")
+    mono, sample_rate = load_wav_bytes(wav)
+    expected = frames.astype(np.float32) / 32768.0
+    assert sample_rate == 8_000
+    np.testing.assert_allclose(mono, expected.mean(axis=1), atol=1e-7)
 
-    short = np.ones(100, dtype=np.float32)
-    windowed = window_signal(short, sr=2000, window_seconds=2)
-    assert len(windowed) == 4000
+
+def test_float_wav_is_not_peak_normalized_and_is_mono_averaged():
+    frames = np.array([[0.2, 0.4], [-0.6, 0.2]], dtype=np.float32)
+    mono, _ = load_wav_bytes(_wav_bytes(frames, 44_100, subtype="FLOAT"))
+    np.testing.assert_allclose(mono, [0.3, -0.2], atol=1e-6)
 
 
-def test_mfcc_vector_is_1d_tabular():
-    """Decision Tree / SVM consume 1D MFCC summary features."""
-    from src.preprocessor import extract_mfcc_vector
+def test_prepare_signal_matches_librosa_sidecar_reference():
+    sample_rate = 16_000
+    t = np.arange(sample_rate, dtype=np.float32) / sample_rate
+    mono = (0.25 * np.sin(2 * np.pi * 120 * t)).astype(np.float32)
+    payload = _wav_bytes(mono, sample_rate, subtype="FLOAT")
+    actual = prepare_signal(payload)
+    reference_signal, sr = librosa.load(
+        io.BytesIO(payload), sr=TARGET_SR, mono=True, dtype=np.float32
+    )
+    reference_matrix = librosa.feature.mfcc(
+        y=reference_signal, sr=sr, n_mfcc=13, n_fft=2048, hop_length=512
+    ).astype(np.float32)
+    expected = np.concatenate(
+        [reference_matrix.mean(axis=1), reference_matrix.std(axis=1, ddof=0)]
+    ).astype(np.float32)
+    assert actual["window_seconds"] is None
+    assert actual["mfcc_vector"].shape == (26,)
+    np.testing.assert_allclose(actual["mfcc_vector"], expected, rtol=1e-6, atol=1e-5)
 
-    t = np.linspace(0, 2, 4000, endpoint=False)
-    signal = np.sin(2 * np.pi * 50 * t).astype(np.float32)
-    vector = extract_mfcc_vector(signal, sr=2000)
-    assert vector.ndim == 1
-    assert vector.shape[0] >= 26
+
+def test_bad_wav_is_rejected():
+    with pytest.raises(ValueError, match="Could not decode WAV"):
+        load_wav_bytes(b"not a wav")
+
+
+def test_diagnostic_features_are_not_the_model_vector():
+    signal = np.ones(TARGET_SR, dtype=np.float32) * 0.1
+    details = extract_features(signal, sr=TARGET_SR)
+    vector = extract_mfcc_vector(signal, sr=TARGET_SR)
+    assert "rms_energy" in details and "zero_crossing_rate" in details
+    assert vector.shape == (26,)

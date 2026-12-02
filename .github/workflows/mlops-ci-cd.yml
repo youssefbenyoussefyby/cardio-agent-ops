@@ -2,14 +2,13 @@ name: MLOps CI/CD Pipeline
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, youssef_kd ]
     tags: [ "v*" ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, youssef_kd ]
 
 permissions:
   contents: read
-  packages: write
 
 env:
   PYTHON_VERSION: "3.11"
@@ -33,12 +32,34 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Install test dependencies
         run: python -m pip install --quiet -r requirements-dev.txt
+      - name: Lint Python source
+        run: ruff check services tests --select E4,E7,E9,F
       - name: Run tests
-        run: python -m pytest --cov --cov-report=xml
+        run: python -m pytest tests/ --cov --cov-report=term-missing --cov-report=xml
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-coverage
+          path: coverage.xml
+
+  dependency-audit:
+    name: Audit Python dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install dependency auditor
+        run: python -m pip install --quiet pip-audit==2.10.1
+      - name: Audit test/runtime dependency set
+        run: pip-audit --requirement requirements-dev.txt
 
   # ---------------------------------------------------------------------------
-  # 2. Model contract job — fails fast (seconds, no Docker) if the deployed
-  #    cardio_model.onnx drifts from its metadata / sha256.
+  # 2. Model contract job — protects the immutable historical model and
+  #    requires the canonical 26-feature artifact before deployment.
   # ---------------------------------------------------------------------------
   ml-contract:
     name: Model contract and provenance
@@ -62,11 +83,20 @@ jobs:
           import hashlib, json
           from pathlib import Path
 
-          onnx = Path("models/cardio_model.onnx")
-          meta = json.loads(Path("models/cardio_model.json").read_text())
+          legacy = Path("models/cardio_model.onnx")
+          legacy_meta = json.loads(Path("models/cardio_model.json").read_text())
+          assert legacy_meta.get("lifecycle") == "legacy_29"
+          assert legacy_meta.get("n_features") == 29
+          assert legacy_meta.get("onnx_sha256")
+
+          onnx = Path("models/cardio_model_26.onnx")
+          meta = json.loads(Path("models/cardio_model_26.json").read_text())
+          assert meta.get("feature_contract_version") == "mfcc_mean_std_26_v1"
+          assert meta.get("n_features") == 26
+          assert len(meta.get("feature_names", [])) == 26
           served = hashlib.sha256(onnx.read_bytes()).hexdigest()
           declared = str(meta.get("onnx_sha256", "")).strip().lower()
-          assert declared, "cardio_model.json is missing onnx_sha256"
+          assert declared, "cardio_model_26.json is missing onnx_sha256"
           assert served == declared, f"drift: served={served} declared={declared}"
           print(f"provenance OK: {served}")
           PY
@@ -79,7 +109,7 @@ jobs:
     name: Build and smoke-test the Compose stack
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    needs: [ tests, ml-contract ]
+    needs: [ tests, ml-contract, dependency-audit ]
 
     steps:
       - name: Checkout repository
@@ -129,15 +159,20 @@ jobs:
           print("Gateway, audio engine, RAG, orchestrator, Qdrant, and MLflow are reachable.")
           PY
 
+      - name: Check internal Redis cache
+        run: docker compose exec -T redis redis-cli ping
+
       - name: Assert the served ONNX is the committed artefact
         run: |
           python - <<'PY'
           import hashlib, json, urllib.request
           from pathlib import Path
 
-          committed = hashlib.sha256(Path("models/cardio_model.onnx").read_bytes()).hexdigest()
+          committed = hashlib.sha256(Path("models/cardio_model_26.onnx").read_bytes()).hexdigest()
           with urllib.request.urlopen("http://localhost:8001/model", timeout=10) as resp:
-              served = json.load(resp).get("onnx_sha256")
+              model_info = json.load(resp)
+              served = model_info.get("onnx_sha256")
+          assert model_info.get("model_version"), model_info
           assert served == committed, f"served={served} committed={committed}"
           print(f"served model provenance OK: {served}")
           PY
@@ -152,23 +187,33 @@ jobs:
           with wave.open(str(path), "wb") as wav:
               wav.setnchannels(1)
               wav.setsampwidth(2)
-              wav.setframerate(2000)
-              wav.writeframes(b"\x00\x00" * 4000)
+              wav.setframerate(44100)
+              wav.writeframes(b"\x00\x00" * 44100)
           PY
           curl --fail --silent --show-error \
             --retry 5 --retry-delay 2 --retry-all-errors \
             -F "file=@${{ runner.temp }}/pcg-smoke.wav" \
             http://localhost:8000/analyze_pcg \
             --output "${{ runner.temp }}/analysis.json"
+          curl --fail --silent --show-error \
+            --retry 5 --retry-delay 2 --retry-all-errors \
+            -F "file=@${{ runner.temp }}/pcg-smoke.wav" \
+            http://localhost:8000/analyze_pcg \
+            --output "${{ runner.temp }}/analysis-cache-hit.json"
           python - <<'PY'
-          import json
+          import json, urllib.request
           from pathlib import Path
 
           result = json.loads(Path("${{ runner.temp }}/analysis.json").read_text())
+          cached_result = json.loads(Path("${{ runner.temp }}/analysis-cache-hit.json").read_text())
           assert result["status"] == "analyzed", result
           assert result["acoustic_result"]["predicted_class"] in {"normal", "pathological"}, result
           assert "pathological_probability" in result["acoustic_result"], result
-          print("Gateway returned an ONNX prediction; explanation status:", result["explanation_status"])
+          assert cached_result["acoustic_result"] == result["acoustic_result"], cached_result
+          with urllib.request.urlopen("http://localhost:8000/metrics", timeout=10) as response:
+              metrics = response.read().decode()
+          assert 'cardio_gateway_prediction_cache_total{outcome="hit"} ' in metrics, metrics
+          print("Gateway returned an ONNX prediction and served the repeated audio from Redis cache.")
           PY
 
       - name: Show service logs on failure
@@ -184,10 +229,54 @@ jobs:
   #    SHA (+ latest on the default branch), so a deploy can be rolled back by
   #    tag. Runs only on push (not on pull requests).
   # ---------------------------------------------------------------------------
+  build-push-preview:
+    name: Build and push preview images (GHCR)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/youssef_kd'
+    needs: [ tests, dependency-audit ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - { name: audio-engine,       context: ./services/audio-engine }
+          - { name: api-gateway,        context: ./services/api-gateway }
+          - { name: agent-orchestrator, context: ./services/agent-orchestrator }
+          - { name: rag-engine,         context: ./services/rag-engine }
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract preview image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}/${{ matrix.service.name }}
+          tags: |
+            type=raw,value=preview-youssef_kd
+            type=sha,format=short
+
+      - name: Build and push preview image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.service.context }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
   build-push:
     name: Build and push images (GHCR)
-    if: github.event_name == 'push'
-    needs: [ tests, ml-contract, compose-smoke ]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [ tests, ml-contract, dependency-audit, compose-smoke ]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -217,6 +306,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}/${{ matrix.service.name }}
           tags: |
+            type=ref,event=branch
             type=sha,format=short
             type=raw,value=latest,enable={{is_default_branch}}
 
@@ -239,6 +329,9 @@ jobs:
     needs: build-push
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: read
+      packages: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

@@ -1,0 +1,71 @@
+{
+  "model_version": "decision_tree_5fe74eaba4f2",
+  "lifecycle": "candidate_unselected",
+  "candidate_id": "supplied_decision_tree_26_exploratory",
+  "algorithm": "decision_tree",
+  "input_type": "mfcc_vector",
+  "output_type": "probabilities",
+  "n_features": 26,
+  "feature_contract_version": "mfcc_mean_std_26_v1",
+  "feature_names": [
+    "mfcc_1_mean",
+    "mfcc_2_mean",
+    "mfcc_3_mean",
+    "mfcc_4_mean",
+    "mfcc_5_mean",
+    "mfcc_6_mean",
+    "mfcc_7_mean",
+    "mfcc_8_mean",
+    "mfcc_9_mean",
+    "mfcc_10_mean",
+    "mfcc_11_mean",
+    "mfcc_12_mean",
+    "mfcc_13_mean",
+    "mfcc_1_std",
+    "mfcc_2_std",
+    "mfcc_3_std",
+    "mfcc_4_std",
+    "mfcc_5_std",
+    "mfcc_6_std",
+    "mfcc_7_std",
+    "mfcc_8_std",
+    "mfcc_9_std",
+    "mfcc_10_std",
+    "mfcc_11_std",
+    "mfcc_12_std",
+    "mfcc_13_std"
+  ],
+  "class_names": [
+    "normal",
+    "pathological"
+  ],
+  "threshold": 0.5,
+  "onnx_sha256": "5fe74eaba4f295c4b346a1aa450d16bcbbfe23c693df4374641cfc8a7710b731",
+  "hyperparameters": {
+    "ccp_alpha": 0.0,
+    "class_weight": null,
+    "criterion": "gini",
+    "max_depth": 3,
+    "max_features": null,
+    "max_leaf_nodes": null,
+    "min_impurity_decrease": 0.0,
+    "min_samples_leaf": 5,
+    "min_samples_split": 10,
+    "min_weight_fraction_leaf": 0.0,
+    "monotonic_cst": null,
+    "random_state": 42,
+    "splitter": "best"
+  },
+  "training": {
+    "n_samples": 1417,
+    "protocol_status": "NOT_OFFICIAL_3FOLD_FINAL",
+    "preprocessing_provenance": "Source metadata confirms 13 MFCC means + 13 standard deviations (ddof=0); it does not record the full training-time audio preprocessing parameters.",
+    "source_joblib_sha256": "a96192e95bf23a4d6559304d4d4a34f35263772e6d6ee29732002a0caa07190f",
+    "source_metadata_sha256": "0ea9f3d493204ae294f3d402008c95798e9f045b4dfc6d0692b4df5870910413"
+  },
+  "export_validation": {
+    "probe_rows": 512,
+    "label_agreement": 1.0,
+    "max_probability_absolute_error": 2.9293750314351996e-08
+  }
+}
