@@ -89,6 +89,7 @@ services:
     environment:
       - AUDIO_ENGINE_URL=http://audio-engine:8001
       - ORCHESTRATOR_URL=http://agent-orchestrator:8002
+      - ORCHESTRATOR_TIMEOUT_SECONDS=${ORCHESTRATOR_TIMEOUT_SECONDS:-540}
       - UPLOAD_DIR=/data/uploads
     volumes:
       - pcg_uploads:/data/uploads

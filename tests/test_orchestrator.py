@@ -473,7 +473,7 @@ def test_guideline_query_uses_guideline_vocabulary_and_descriptors(monkeypatch):
     query = graph._guideline_query({
         "predicted_class": "pathological", "pathological_probability": 0.82,
         "detected_features": ["estimated heart rate 96 bpm (normal range)",
-                              "elevated high-frequency (150-400 Hz) energy, 21% of band energy"],
+                              "elevated high-frequency (150-400 Hz) energy, ratio 0.21 of band energy"],
     })
     assert "high probability" in query and "echocardiography" in query and "murmur" in query
     assert "96 bpm" in query and "elevated high-frequency" in query

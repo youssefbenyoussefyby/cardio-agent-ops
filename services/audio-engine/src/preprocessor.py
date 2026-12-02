@@ -423,7 +423,9 @@ def describe_descriptors(descriptors: dict[str, Any]) -> list[str]:
     ratio = descriptors.get("high_band_energy_ratio")
     if ratio is not None:
         level = "elevated" if ratio >= HIGH_BAND_ELEVATED else "typical"
-        phrases.append(f"{level} high-frequency (150-400 Hz) energy, {ratio:.0%} of band energy")
+        # A ratio, not a percentage: the Auditor checks every "%" in an
+        # explanation against the pathological probability.
+        phrases.append(f"{level} high-frequency (150-400 Hz) energy, ratio {ratio:.2f} of band energy")
     phrases.append(f"recording length {descriptors.get('duration_s', 0):.1f} s")
     return phrases
 

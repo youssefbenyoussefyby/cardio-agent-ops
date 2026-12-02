@@ -1,0 +1,30 @@
+{
+  "seed": 2026,
+  "generator": "services/llm-finetuning/build_dataset.py",
+  "files": {
+    "train.jsonl": {
+      "examples": 340,
+      "sha256": "c66a529b196e33d6e46a0fe7b89f36fe7b743a039c8a18145f837b9c7a7e27f4",
+      "with_passages": 227,
+      "injected": 16,
+      "revisions": 32,
+      "pathological": 163
+    },
+    "val.jsonl": {
+      "examples": 60,
+      "sha256": "49ddbc00a21aa68ac3dfbd520a949f003baf402c4a68e2c54aec76f72029538e",
+      "with_passages": 37,
+      "injected": 1,
+      "revisions": 5,
+      "pathological": 25
+    },
+    "test.jsonl": {
+      "examples": 50,
+      "sha256": "b27bd171c6108b897bdee8ce651dfa303fccdf18d121deb289f6e405d84e825d",
+      "with_passages": 35,
+      "injected": 1,
+      "revisions": 5,
+      "pathological": 21
+    }
+  }
+}

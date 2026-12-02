@@ -1,30 +1,36 @@
 # Local Ollama model files
 
-This directory is mounted read-only at `/models` in the optional Ollama service.
-Do not commit model weights or medical fine-tuning data here.
+This directory is mounted read-only at `/models` in the optional Ollama service
+(`docker compose --profile local-llm`). Model weights are never committed: `*.gguf` is gitignored.
 
-After the ML phase produces a reviewed, quantized GGUF model, copy the model
-file into this directory. Copy `docker/ollama/Modelfile` here as `Modelfile`,
-edit its `FROM` path to match the actual file, and keep the registered model
-name consistent, for example:
+| File | Committed | What |
+|---|---|---|
+| `Modelfile` | yes | registers `cardio-qwen7b-q4_k_m.gguf` as `cardio-q4` (Qwen ChatML template, temperature 0.2) |
+| `cardio-qwen7b-q4_k_m.gguf` | no (~4.7 GB) | output of `notebooks/13_qlora_qwen7b_kaggle.ipynb` |
+| `run_summary.json` | yes | that run's config, dataset hashes, losses, peak VRAM, GGUF size and sha256 |
+| `kaggle/generations_test.jsonl` | yes | base vs fine-tuned answers on the 50 held-out cases (no guideline text) |
 
-```text
-FROM /models/cardio-medical-q4.gguf
-```
-
-Then set `LLM_PROVIDER=ollama` and `OLLAMA_MODEL=cardio-medical-q4` in `.env`,
-start the local runtime profile, and register the model:
+## Register and use the fine-tuned model
 
 ```powershell
-docker compose --profile local-llm up --build -d
-docker compose exec ollama ollama create cardio-medical-q4 -f /models/Modelfile
-docker compose exec ollama ollama list
+# 1. Check the download is the file the notebook produced
+(Get-FileHash models/llm/cardio-qwen7b-q4_k_m.gguf -Algorithm SHA256).Hash.ToLower()
+#    must equal "gguf.sha256" in models/llm/run_summary.json
+
+# 2. Start Ollama and register the model
+docker compose --profile local-llm up -d ollama
+docker compose exec ollama ollama create cardio-q4 -f /models/Modelfile
+docker compose exec ollama ollama run cardio-q4 "Say hello in one sentence."
+
+# 3. Point the orchestrator at it (.env), then recreate the orchestrator
+#    LLM_PROVIDER=ollama
+#    OLLAMA_MODEL=cardio-q4
+docker compose --profile local-llm up -d agent-orchestrator
 ```
 
-The orchestrator calls Ollama through its OpenAI-compatible
-`/v1/chat/completions` endpoint over the private Compose network. Compose does
-not pull model weights automatically. CPU inference is available; GPU
-passthrough must be configured for the host's Docker runtime if desired.
+With `LLM_PROVIDER=ollama` the explanation is generated on this machine: the audio, the model output and
+the prompt never leave the Compose network. CPU generation takes about 1–2 minutes per explanation, so
+compose raises `LLM_TIMEOUT_SECONDS` (240) and the gateway's `ORCHESTRATOR_TIMEOUT_SECONDS` (540).
 
-QLoRA adapter training, merging, and GGUF conversion remain part of the ML
-phase. This directory intentionally contains no placeholder model artifact.
+For the base-model comparison: `docker compose exec ollama ollama pull qwen2.5:7b-instruct-q4_K_M`.
+Evaluation commands are in `services/llm-finetuning/README.md`.

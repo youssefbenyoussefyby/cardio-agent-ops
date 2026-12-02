@@ -425,7 +425,7 @@ cardio/
 │   │   ├── README.md
 │   │   ├── train_qlora.py
 │   │   ├── requirements.txt
-│   │   └── dataset/medical_instructions.jsonl
+│   │   └── dataset/manifest.json  # build_dataset.py output hashes
 │   └── rag-engine/                      # FastEmbed + Qdrant RAG service (:8003)
 │       ├── Dockerfile
 │       ├── README.md

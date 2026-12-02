@@ -29,6 +29,9 @@ services:
     restart: unless-stopped
     expose:
       - "11434"
+    # Loopback only: lets services/llm-finetuning/evaluate_llm.py reach Ollama from the host.
+    ports:
+      - "127.0.0.1:11434:11434"
     environment:
       - OLLAMA_HOST=0.0.0.0:11434
       - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-5m}
@@ -237,6 +240,7 @@ services:
       - LLM_PROVIDER=${LLM_PROVIDER:-ollama}
       - OLLAMA_BASE_URL=http://ollama:11434/v1
       - OLLAMA_MODEL=${OLLAMA_MODEL:-}
+      - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-240}
       - LLM_BASE_URL=${LLM_BASE_URL:-}
       - LLM_MODEL=${LLM_MODEL:-}
       - LLM_API_KEY=${LLM_API_KEY:-}
@@ -279,6 +283,7 @@ services:
     environment:
       - AUDIO_ENGINE_URL=http://audio-engine:8001
       - ORCHESTRATOR_URL=http://agent-orchestrator:8002
+      - ORCHESTRATOR_TIMEOUT_SECONDS=${ORCHESTRATOR_TIMEOUT_SECONDS:-540}
       - REDIS_URL=redis://redis:6379/0
       - REDIS_CACHE_TTL_SECONDS=${REDIS_CACHE_TTL_SECONDS:-3600}
     depends_on:

@@ -109,6 +109,8 @@ RAG_ENGINE_URL = os.getenv("RAG_ENGINE_URL", "").rstrip("/")
 MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", "")
 GRAPH_MODE = os.getenv("GRAPH_MODE", "multi").strip().lower()
 GRAPH_MAX_REVISIONS = max(0, int(os.getenv("GRAPH_MAX_REVISIONS", "1")))
+# A 7B GGUF on CPU (Ollama) needs ~1-2 min per explanation; hosted providers need seconds.
+LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "90"))
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("agent-orchestrator")
@@ -374,7 +376,7 @@ async def _call_llm(
         for message in messages
     ]
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=5.0)) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(LLM_TIMEOUT_SECONDS, connect=5.0)) as client:
         response = await client.post(
             CHAT_COMPLETIONS_URL,
             headers={"Authorization": f"Bearer {ACTIVE_LLM_API_KEY}"},

@@ -79,6 +79,8 @@ MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
 SAMPLING_RATE_TARGET_HZ = 2_000
 AUDIO_ENGINE_URL = os.getenv("AUDIO_ENGINE_URL", "").rstrip("/")
 ORCHESTRATOR_URL = os.getenv("ORCHESTRATOR_URL", "http://localhost:8002").rstrip("/")
+# Covers RAG + up to two LLM calls (draft and one Auditor revision).
+ORCHESTRATOR_TIMEOUT_SECONDS = float(os.getenv("ORCHESTRATOR_TIMEOUT_SECONDS", "120"))
 REDIS_URL = os.getenv("REDIS_URL", "").strip()
 REDIS_CACHE_TTL_SECONDS = max(1, int(os.getenv("REDIS_CACHE_TTL_SECONDS", "3600")))
 _redis_client = None
@@ -306,7 +308,9 @@ async def analyze_pcg(
     graph_mode = "unavailable"
     audit_status = "not_run"
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(ORCHESTRATOR_TIMEOUT_SECONDS, connect=10.0)
+        ) as client:
             explanation_response = await client.post(
                 f"{ORCHESTRATOR_URL}/explain", json={"acoustic_result": acoustic_result}
             )

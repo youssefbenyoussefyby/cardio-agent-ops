@@ -105,7 +105,7 @@ CardioAgent-Ops is an end-to-end containerized medical decision-support platform
 - [x] Multi-stage Dockerfile for `services/audio-engine/` with healthcheck, baked ONNX, non-root user
 - [x] Dockerfile for `services/agent-orchestrator/`
 - [x] Multi-service `docker-compose.yml` defining all 6 microservices on `docker-network`
-- [x] Ollama `Modelfile` in `docker/ollama/`
+- [x] Ollama `Modelfile` in `models/llm/` (registers the fine-tuned GGUF as `cardio-q4`)
 - [x] Verification on live Docker runtime with `docker compose up --build`
 - [x] Prometheus 3.5.0 + Grafana 12.3.1 as **Docker services** (no host install): scrape config in `docker/prometheus/prometheus.yml`, provisioned datasource + dashboard in `docker/grafana/`, `/metrics` on every FastAPI service via `prometheus-fastapi-instrumentator`
 

@@ -1,0 +1,26 @@
+# Fine-tuned Cardiologist agent: Qwen2.5-7B-Instruct + QLoRA adapter, merged, GGUF Q4_K_M.
+# Produced by notebooks/13_qlora_qwen7b_kaggle.ipynb; the GGUF itself is gitignored and its
+# sha256 is in models/llm/run_summary.json. Register it (see models/llm/README.md):
+#   docker compose exec ollama ollama create cardio-q4 -f /models/Modelfile
+FROM /models/cardio-qwen7b-q4_k_m.gguf
+
+# Qwen2.5 ChatML, single turn: the orchestrator sends one system and one user message.
+TEMPLATE """{{ if .System }}<|im_start|>system
+{{ .System }}<|im_end|>
+{{ end }}{{ if .Prompt }}<|im_start|>user
+{{ .Prompt }}<|im_end|>
+{{ end }}<|im_start|>assistant
+{{ .Response }}<|im_end|>
+"""
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|im_start|>"
+
+# Same decoding as graph._call_llm (temperature 0.2). Prompts with four guideline
+# passages reach ~1,900 tokens, answers ~300: 4096 leaves room for a revision prompt.
+PARAMETER temperature 0.2
+PARAMETER top_p 0.95
+PARAMETER num_ctx 4096
+PARAMETER num_predict 600
+
+# Default only; the orchestrator always sends graph.SYSTEM_PROMPT, which is this text.
+SYSTEM """You are the Cardiologist agent in a clinical decision-support chain. You explain supplied heart-sound model outputs. Never diagnose, never prescribe, and never invent evidence beyond the supplied data."""

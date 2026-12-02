@@ -259,6 +259,10 @@ __marimo__/
 !/models_variants/resnet18/resnet18_onnx_parity.csv
 /models/llm/*.gguf
 /models/llm/adapter*/
+# Generated QLoRA dataset: contains ESC guideline excerpts (copyright), like /guidelines/*.pdf.
+# Rebuild with services/llm-finetuning/build_dataset.py; dataset/manifest.json records the hashes.
+/services/llm-finetuning/dataset/*.jsonl
+/services/llm-finetuning/dataset/passages_cache.json
 
 # Legacy synthetic trainer output (must never be the deployed model)
 services/audio-engine/models_synthetic/
