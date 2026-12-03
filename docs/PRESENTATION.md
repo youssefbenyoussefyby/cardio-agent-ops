@@ -173,9 +173,9 @@ Current benchmark (mean ± std over the 3 test folds; `models/benchmark_report.j
 | Random Forest | 0.819 ± 0.012 | 0.810 ± 0.007 | 0.899 |
 | **SVM-RBF (selected, served by default)** | 0.817 ± 0.019 | 0.840 ± 0.004 | 0.912 |
 | Custom CNN | 0.791 ± 0.050 | 0.830 ± 0.027 | 0.898 |
+| Transformer-CNN | 0.776 ± 0.054 | 0.896 ± 0.019 | 0.928 |
 | Decision Tree | 0.772 ± 0.039 | 0.746 ± 0.045 | 0.838 |
 | ResNet18 transfer | 0.766 ± 0.065 | **0.902 ± 0.026** | **0.929** |
-| Transformer-CNN | training | | |
 
 How to read the top three: XGBoost has the highest recall, but SVM and Random Forest are within 0.02 (about one
 fold std, so not distinguishable with 3 folds). Inside that band the rule takes the best specificity: the **SVM**
