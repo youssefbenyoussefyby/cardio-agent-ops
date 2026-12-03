@@ -8,15 +8,15 @@ source is given so you can open it if the jury asks.
 ## 1. One hour before
 
 ```powershell
-# 1. Docker Desktop running, then the whole stack (about 1 minute when images are built)
-docker compose up -d
-# 2. Copy the training runs (audio-benchmark, later llm-qlora) into the MLflow server: idempotent
-python tools/sync_mlruns.py
-# 3. Pre-flight: 8 services + 3 real analyses through the full chain. Must print READY.
-python tools/demo_check.py
+# Docker Desktop running, then one command (Git Bash: ./run.sh up). It builds and starts the stack, indexes the
+# guidelines if needed, copies the training runs into MLflow, and runs the pre-flight check. Must print READY.
+.\run.ps1 up
+# Later, to re-check only:
+.\run.ps1 check
 ```
 
-`demo_check.py` also warms every cache, so the first live request in front of the jury is fast.
+The step-by-step equivalent is `docker compose up -d`, `python tools/sync_mlruns.py`, `python tools/demo_check.py`.
+The pre-flight check also warms every cache, so the first live request in front of the jury is fast.
 
 Open these tabs in this order:
 
@@ -49,9 +49,9 @@ cross-validated benchmark (§4).
 | 0–1 | Problem: a heart-sound recording → normal or pathological, plus an explanation a patient can read, **without** pretending to diagnose | title |
 | 1–4 | **Live demo** (§3) | tab 1 |
 | 4–6 | Architecture: 6 microservices, one request end to end (§5) | REPORT §1 diagram |
-| 6–9 | MLOps: data protocol, **how the models are trained**, 5-model benchmark, selection rule, MLflow (§7.1, §4, §7) | `train_deep.py`, tab 3 |
-| 9–11 | LLM + RAG + guardrails (§7) | UI result, REPORT §5–7 |
-| 11–13 | DevOps: Docker, CI/CD, monitoring (§6) | tabs 4, 5 |
+| 6–9 | MLOps: data protocol, **how the models are trained**, 7-model benchmark, selection rule, MLflow (§7.1, §4, §7) | notebooks 20/22, tab 3 |
+| 9–11 | LLM (Groq now, QLoRA Qwen target) + RAG + guardrails (§7) | UI result, REPORT §5–7 |
+| 11–13 | DevOps: Docker, `run.sh`, Kubernetes, CI/CD, monitoring (§6) | `k8s/`, tabs 4, 5 |
 | 13–15 | Decisions and limitations (§8, §9) | this file |
 
 Start with the demo: it makes everything after it concrete.
@@ -72,19 +72,22 @@ Start with the demo: it makes everything after it concrete.
 2. **Upload `normal/a0351.wav`**: a recording labelled normal comes out pathological at 0.67. "This is why every
    answer says it is not a diagnosis and that a clinician must interpret it. The system flags for review; it does
    not decide."
-3. **Change the model menu** to Decision Tree and re-run the same file: different algorithm, different threshold,
-   same contract. If the CNN/ResNet18 exports are loaded, they appear in this menu automatically.
+3. **Change the model menu** to XGBoost, then ResNet18, and re-run the same file: different algorithm, different
+   threshold, the engine checks each model's contract. The menu lists the six served models from `GET /api/models`.
 4. **Tab 2 (`/docs`)**: `POST /analyze_pcg`, `GET /api/models`. "Every boundary between services is a Pydantic
    model; malformed input is rejected before it reaches a model."
 5. **Tab 4 (Grafana)**: the requests you just made appear in *Predictions by class*, *Agent-orchestrator runs by
    audit status* and *Guideline retrievals*.
 
-**Who writes the explanation today.** The fine-tuned Qwen2.5-7B is trained on Kaggle and served by Ollama once its
-GGUF is downloaded. Until then the Cardiologist uses its **offline writer**: a deterministic template built from
-the model output and the citations, the same structure the fine-tuning targets use. The result shows "written by
-template". The point to make: the chain degrades instead of failing. No LLM key, a provider outage or a slow CPU
-model still gives an audited answer. Switching is configuration only (`LLM_PROVIDER=ollama`,
-`OLLAMA_MODEL=cardio-q4`, or `LLM_PROVIDER=groq` with a key).
+**Who writes the explanation today.** **Groq**, model `openai/gpt-oss-120b` (the result shows "written by
+openai/gpt-oss-120b", about 4 s per analysis). The sovereign target is the fine-tuned Qwen2.5-7B on Ollama, once its
+GGUF comes back from Kaggle. If Groq is unreachable or rate-limited past 30 s, the Cardiologist uses its **offline
+writer**: a deterministic template built from the model output and the citations ("written by template"). The point
+to make: the chain degrades instead of failing, and the Auditor checks every writer the same way. Switching is
+configuration only (`LLM_PROVIDER=ollama`, `OLLAMA_MODEL=cardio-q4`).
+
+If asked why Groq passes the Auditor: the prompt lists the Auditor's 7 requirements explicitly, and a failed draft
+comes back with a concrete fix per failed check. Before that change, most Groq drafts were rejected.
 
 ---
 
@@ -99,7 +102,7 @@ one UI shows the whole lifecycle.
 | `audio-benchmark` | table view; add columns `recall_pathological`, `specificity`, `roc_auc`; group by tag `model` | one run per model × fold. 3 official folds, test fold scored once. |
 | ↳ a `custom_cnn-fold1-mel` run | *Model metrics* → `train_loss`, `val_loss`, `val_roc_auc` | the **loss curves** the brief asks for: train loss keeps falling, val loss turns up → early stopping on val AUC (patience 5) picked the best epoch. |
 | ↳ same run | *Artifacts* → `loss_curve.png`, `fold_details.json` | per-source recall is in the details: we report it because sources are entangled with labels. |
-| ↳ compare | tick the 3 `svm_rbf-fold*-v2` + 3 `custom_cnn-fold*-mel` → *Compare* | variance across folds; why we report mean ± std, not one number. |
+| ↳ compare | tick the 3 `svm_rbf-fold*-v2` + 3 `xgboost-fold*-v2` + 3 `custom_cnn-fold*-mel` → *Compare* | variance across folds; why we report mean ± std, not one number. |
 | ↳ `*-v1` runs | search `tags.contract = 'mfcc_mean_std_26_v1'` | the 44.1 kHz control: same recall, much worse on set b (0.44 vs 0.73) → why 2 kHz. |
 | `cardio-rag-evaluation` | compare the two runs | boilerplate filter: page hit@4 0.615 → **0.923**, MRR 0.474 → 0.718 on a 26-question hand-labelled gold set. |
 | `cardio-rag` | one run per ingested guideline | pages, chunks, pages skipped: ingestion is traceable. |
@@ -129,13 +132,20 @@ one UI shows the whole lifecycle.
 - **Containers**: one Dockerfile per service, multi-stage for the audio engine and gateway, non-root users, dropped
   Linux capabilities, memory limits, health checks; Compose starts the gateway only once its dependencies are
   healthy.
-- **CI/CD** (`.github/workflows/mlops-ci-cd.yml`, green on `main`): lint + full test suite with coverage (86%,
-  141 tests) → `pip-audit` → **ML contract job** (proves the committed ONNX matches its declared sha256) →
+- **One command** (`run.sh`, REPORT §9): `up`, `check`, `test`, `train`, `k8s`. It reads `.env` without executing
+  it and never prints secrets.
+- **Kubernetes** (`k8s/`, kustomize, 25 objects): the same images; Service names equal the Compose names, so no URL
+  changes; the ONNX models ship as their own image, copied in by an initContainer, so a model update is an image
+  tag; config in a ConfigMap, the Groq key in a Secret built from `.env`; probes replace Compose's health ordering.
+  Be honest if asked: the manifests render and `run.sh k8s` is ready, but it was run against Compose only on this
+  machine (enable Docker Desktop → Settings → Kubernetes to deploy it).
+- **CI/CD** (`.github/workflows/mlops-ci-cd.yml`, green on `main`): lint + full test suite with coverage (86%, 150
+  tests) → `pip-audit` → **ML contract job** (proves the committed ONNX matches its declared sha256) →
   **Compose smoke test** (builds the stack, sends a real WAV, checks the cache hit) → images pushed to GHCR.
 - **Observability**: Prometheus scrapes every service; the Grafana dashboard combines RED metrics (rate, errors,
   p95 latency) with **domain metrics**: predictions by class, audit outcomes, guardrail failures by check, RAG
   status, revision rounds.
-- **Resource budget measured, not guessed** (REPORT §9): the whole idle stack fits in about 1.7 GB. MLflow 3 was
+- **Resource budget measured, not guessed** (REPORT §10): the whole idle stack fits in about 1.7 GB. MLflow 3 was
   sitting at 1,004 MiB of its 1 GiB limit; disabling its unused job runner brought it to 437 MiB.
 - **Secrets**: `.env` is gitignored, `.env.example` documents every variable, nothing secret is baked into images.
 
@@ -145,8 +155,8 @@ one UI shows the whole lifecycle.
   Those numbers were thrown away. Official 3 folds, test fold scored once; every inner split (CV, threshold,
   early stopping) is **grouped by patient**.
 - **How the models are trained:** see §7.1 below, about 2 minutes.
-- **Benchmark of 5 algorithms** on the same folds (REPORT §3): Decision Tree, SVM-RBF, Custom CNN, ResNet18 transfer,
-  Transformer-CNN.
+- **Benchmark of 7 algorithms** on the same folds (REPORT §3): Decision Tree, SVM-RBF, Random Forest, XGBoost,
+  Custom CNN, ResNet18 transfer, Transformer-CNN.
 - **Selection rule written in code** (`src/selection.py`): the highest mean pathological recall; within ±0.02,
   higher specificity wins. The rule was fixed before the results.
 - **Reproducible artefacts**: ONNX + JSON metadata (contract, threshold, CV metrics, sha256); deep models are
@@ -159,11 +169,19 @@ Current benchmark (mean ± std over the 3 test folds; `models/benchmark_report.j
 
 | Model | Recall | Specificity | ROC-AUC |
 |---|---|---|---|
-| Decision Tree | 0.772 ± 0.039 | 0.746 ± 0.045 | 0.838 |
-| **SVM-RBF (served)** | **0.817 ± 0.019** | 0.840 ± 0.004 | 0.912 |
+| XGBoost | **0.836 ± 0.020** | 0.801 ± 0.012 | 0.900 |
+| Random Forest | 0.819 ± 0.012 | 0.810 ± 0.007 | 0.899 |
+| **SVM-RBF (selected, served by default)** | 0.817 ± 0.019 | 0.840 ± 0.004 | 0.912 |
 | Custom CNN | 0.791 ± 0.050 | 0.830 ± 0.027 | 0.898 |
+| Decision Tree | 0.772 ± 0.039 | 0.746 ± 0.045 | 0.838 |
 | ResNet18 transfer | 0.766 ± 0.065 | **0.902 ± 0.026** | **0.929** |
 | Transformer-CNN | training | | |
+
+How to read the top three: XGBoost has the highest recall, but SVM and Random Forest are within 0.02 (about one
+fold std, so not distinguishable with 3 folds). Inside that band the rule takes the best specificity: the **SVM**
+(0.840 vs 0.801), about 40 fewer false alarms per 1,000 normal recordings for about 2 fewer catches per 100
+pathological ones. The single Decision Tree is clearly behind; averaging (RF) or boosting (XGBoost) many trees
+removes most of its variance.
 
 How to read ResNet18: it ranks recordings as well as or better than the SVM (AUC 0.93 vs 0.91), but its recall
 moves with the threshold. That threshold is picked on a small patient hold-out (about 340 recordings); on fold 2
@@ -177,7 +195,7 @@ did not retune thresholds on the test folds, which would have been leakage.
 Training runs from two versioned, tested scripts, not from notebooks. The notebooks were exploration, and they
 are where the leakage was hiding.
 
-| | Classical (DT, SVM) | Deep (Custom CNN, ResNet18, Transformer-CNN) |
+| | Classical (DT, SVM, Random Forest, XGBoost) | Deep (Custom CNN, ResNet18, Transformer-CNN) |
 |---|---|---|
 | Script | `services/audio-engine/src/train_benchmark.py` | `services/audio-engine/src/train_deep.py` |
 | Input | 26 numbers per recording: mean and std of 13 MFCCs | the log-mel spectrogram cut into 2 s windows of 64 × 126 |
@@ -189,20 +207,25 @@ The contract is versioned (`mfcc_mean_std_26_2k_v2`, `mel_64x126_2k_v2`) and sto
 The audio engine **refuses** a model whose contract does not match. That is how we guarantee that serving computes
 exactly the features the model was trained on.
 
-**2. The evaluation protocol** (the same for all 5 models):
+**2. The evaluation protocol** (the same for all 7 models):
 - The official PhysioNet 3 folds: train on `train_kfoldK`, score `test_kfoldK` **once**. We report mean ± std.
 - Everything that is tuned (hyperparameters, early stopping, threshold) is tuned **inside** the training fold,
   on splits **grouped by patient**, so a patient's recordings never sit on both sides.
 - Class imbalance (about 3 normal to 1 pathological) is handled with class weights, not by duplicating data.
 
 **3. Classical models:**
-- A pipeline of `StandardScaler` → classifier, with `class_weight="balanced"`.
+- DT and SVM: a pipeline of `StandardScaler` → classifier, with `class_weight="balanced"`. Random Forest and
+  XGBoost: no scaler (trees don't need it, and a float32 scaler in ONNX flipped split decisions: 0.07 probability
+  error; without it 1e-7).
 - Grid search with 5-fold `StratifiedGroupKFold` by patient, scored on ROC-AUC.
   - DT: `max_depth` {3, 5, 8, None} × `min_samples_leaf` {1, 5, 20}.
   - SVM: `C` {0.3, 1, 3, 10} × `gamma` {scale, 0.01, 0.03, 0.1}.
+  - Random Forest (300 trees, balanced): `max_depth` {None, 12} × `min_samples_leaf` {1, 5}.
+  - XGBoost (300 trees): `max_depth` {3, 5} × `learning_rate` {0.05, 0.1} × `scale_pos_weight` {1, 3}.
 - **Threshold:** from out-of-fold probabilities over the whole training fold. It is the highest threshold that
   still reaches **recall ≥ 0.80**, which gives the best specificity at that recall (`selection.pick_threshold`).
-- **Final model:** the same search and threshold on all 3,783 recordings, refit, then exported with `skl2onnx`.
+- **Final model:** the same search and threshold on all 3,783 recordings, refit, then exported with `skl2onnx`
+  (XGBoost through `onnxmltools`), and checked against the Python model before the file is written.
 
 **4. Deep models:**
 - **Split:** inside the training fold, 85% fit and 15% patient hold-out.
@@ -234,14 +257,14 @@ exactly the features the model was trained on.
 
 **How to show it** (about 3 minutes). Open Jupyter Lab before the talk (`jupyter lab notebooks/` from the
 training env). The notebooks are committed **executed**, so scroll through them; don't re-run them live.
-1. **`20_train_classical_models.ipynb`:** the source of `fit_with_oof_threshold`, then the SVM grid-search
-   heatmap, the threshold curve (recall/specificity vs threshold with the 0.80 line) and the fold-1 confusion
-   matrices. End on §5: the notebook reproduces the committed benchmark numbers, which shows the training is
-   reproducible.
+1. **`20_train_classical_models.ipynb`:** the source of `fit_with_oof_threshold`, then the grid search of all
+   four classical models, the SVM/DT heatmaps, the four threshold curves (recall/specificity vs threshold with the
+   0.80 line) and the fold-1 confusion matrices. End on §5: all 16 numbers and the best parameters match the
+   committed benchmark, which shows the training is reproducible.
 2. **`21_train_deep_models.ipynb`:** the mel windows, the architectures table, the training loop's source, the
    3-epoch smoke run, then **the 2×3 grid of loss curves** with each best epoch marked.
 3. **`22_benchmark_selection_serving.ipynb`:** the benchmark chart (bars plus per-fold dots), the per-source
-   heatmap, `select_winner` returning `svm_rbf`, the same runs read back from MLflow, and the 4 served models
+   heatmap, `select_winner` returning `svm_rbf`, the same runs read back from MLflow, and the 6 served models
    run by `AudioEngine` on the demo recordings.
 4. Switch to MLflow (tab 3) and show that the same `custom_cnn-fold1-mel` curve is there.
 
@@ -272,7 +295,10 @@ those scripts."
 | Select on **pathological recall**, tie-break on specificity | accuracy / F1 | 77% of the data is normal, so accuracy rewards saying "normal". A missed abnormal heart costs more than a referral. The ±0.02 tie-break blocks "everything is abnormal". |
 | Threshold from training data only, target recall ≥ 0.80 | default 0.5, or tuned on test | 0.5 is meaningless with imbalance; tuning on test is leakage. |
 | Class weights, no resampling | SMOTE / oversampling | synthetic audio features are not real heartbeats; weights keep the data honest. |
-| **ONNX Runtime** for serving | PyTorch / scikit-learn in the container | one runtime for all 5 models, small image, sha256-pinned artefacts, parity checked. |
+| **ONNX Runtime** for serving | PyTorch / scikit-learn / XGBoost in the container | one runtime for all models, small image, sha256-pinned artefacts, parity checked. |
+| No scaler in front of the tree ensembles | one pipeline shape for all classical models | trees are scale-invariant; a float32 scaler in ONNX moved values across split points (0.07 error → 1e-7 without it). |
+| **Groq** (`gpt-oss-120b`) until the fine-tuned model is served | wait for the GGUF / template only | real LLM explanations today; one bounded 429 retry, then the offline writer; the Auditor checks it like any writer. |
+| **Kubernetes** with the same images and Service names as Compose | separate k8s configuration of the apps | no code or URL changes between the two; models as an image make a model rollout a tag change. |
 | **LangGraph** Analyst → Cardiologist → Auditor | one LLM call | each agent has one job; two of three are deterministic, so they are unit-tested; the revision loop is bounded. |
 | **Deterministic Auditor** (7 rules) | an LLM judge | reproducible, testable, free, and it cannot be prompt-injected. It caught a real bug (a "%" descriptor that broke the probability check). |
 | Offline **template writer** fallback | return 503 without an LLM | availability: the clinician always gets an audited answer; the demo does not depend on a network or a key. |
@@ -298,9 +324,14 @@ those scripts."
 
 ## 10. Likely questions
 
-- **"Why is the SVM served and not the deep model?"** The rule is mean recall over 3 folds, fixed in advance. The
-  SVM has the best mean recall (0.817) with the smallest variance. ResNet18 has the better AUC; with an out-of-fold
-  threshold it could win, and that is the next step.
+- **"XGBoost has the best recall, why serve the SVM?"** The rule, fixed in advance: highest mean recall, and within
+  0.02 the best specificity. XGBoost 0.836, SVM 0.817: a gap smaller than one fold std. The SVM's specificity is
+  0.840 vs 0.801, so fewer healthy patients are sent for follow-up. XGBoost is one click away in the model menu.
+- **"Why is the SVM served and not the deep model?"** ResNet18 has the better AUC but lower and less stable
+  recall, because its threshold comes from a small hold-out; with an out-of-fold threshold it could win, and that
+  is the next step.
+- **"Is the Groq key in the repository?"** No: `.env` is gitignored; under Kubernetes it becomes a Secret created
+  at deploy time.
 - **"How do you know the LLM won't hallucinate a diagnosis?"** It cannot reach the user unchecked. The Auditor
   rejects diagnostic or prescriptive wording, a probability that differs from the model's, or guideline claims
   without retrieved passages. After one failed revision, a fixed safe template is shown instead.
@@ -311,7 +342,7 @@ those scripts."
   gateway, TLS, a GPU or a bigger CPU for Ollama, a model registry stage on top of the MLflow runs, and a clinical
   validation study.
 - **"Where is the VRAM figure?"** Peak VRAM of the QLoRA run is in `models/llm/run_summary.json` after the Kaggle
-  run (REPORT §5, §9).
+  run (REPORT §5, §10).
 
 ## 11. If something breaks live
 
