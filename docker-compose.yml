@@ -146,6 +146,8 @@ services:
       - "8001"
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow-server:5000
+      - MLFLOW_HTTP_REQUEST_MAX_RETRIES=0
+      - MLFLOW_HTTP_REQUEST_TIMEOUT=3
       - MODEL_PATH=/app/models/cardio_model_26.onnx
       - MODEL_META_PATH=/app/models/cardio_model_26.json
       - MODEL_DIR=/app/models
@@ -191,6 +193,8 @@ services:
       - QDRANT_COLLECTION=${QDRANT_COLLECTION:-cardio_guidelines}
       - EMBEDDING_MODEL=${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
       - MLFLOW_TRACKING_URI=http://mlflow-server:5000
+      - MLFLOW_HTTP_REQUEST_MAX_RETRIES=0
+      - MLFLOW_HTTP_REQUEST_TIMEOUT=3
       - HF_HOME=/home/appuser/.cache/huggingface
     volumes:
       - embedding_model_cache:/home/appuser/.cache/huggingface
@@ -250,6 +254,8 @@ services:
       - GRAPH_MAX_REVISIONS=${GRAPH_MAX_REVISIONS:-1}
       - RAG_ENGINE_URL=http://rag-engine:8003
       - MLFLOW_TRACKING_URI=http://mlflow-server:5000
+      - MLFLOW_HTTP_REQUEST_MAX_RETRIES=0
+      - MLFLOW_HTTP_REQUEST_TIMEOUT=3
       - AUDIO_ENGINE_HOST=http://audio-engine:8001
     depends_on:
       rag-engine:
