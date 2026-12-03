@@ -287,6 +287,7 @@ def test_explain_includes_retrieved_guidelines_and_citations(monkeypatch):
             "version": "2025",
             "page": 7,
             "score": 0.91,
+            "text": "A general guideline passage.",
         }
     ]
     prompt = sent_requests[0]["messages"][1]["content"]
@@ -503,6 +504,7 @@ def test_multi_agent_graph_surfaces_citations_to_the_auditor(monkeypatch):
             "version": "2025",
             "page": 7,
             "score": 0.91,
+            "text": "A general guideline passage.",
         }
     ]
     assert "A general guideline passage." in prompts[0]
@@ -592,3 +594,11 @@ def test_prompt_states_the_auditor_requirements_and_revision_fixes(monkeypatch):
     # Every Auditor check has a revision hint the LLM can act on.
     report = graph._audit_explanation("", findings, [], passages)
     assert set(report["checks"]) <= set(graph._REVISION_HINTS)
+
+
+def test_citation_text_is_cleaned_for_display(monkeypatch):
+    graph = _load_graph(monkeypatch, MLFLOW_TRACKING_URI="")
+    passage = {"text": "......3.2.1  Clinical\n evaluation", "title": "T", "page": 3, "score": 0.5}
+    [citation] = graph._citations_from([passage])
+    assert citation["text"] == "3.2.1 Clinical evaluation"
+    assert graph._citations_from([{"title": "T", "page": 1}])[0]["text"] is None

@@ -3,32 +3,35 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f7f4">
+  <meta name="theme-color" content="#041562">
   <title>PCG recording upload | CardioAgent-Ops</title>
   <link rel="stylesheet" href="/static/upload.css">
   <script src="/static/upload.js" defer></script>
 </head>
 <body>
+  <header class="site-header">
+    <div class="page-shell">
+      <div class="topbar">
+        <a class="brand" href="/" aria-label="CardioAgent home"><span class="brand-mark" aria-hidden="true">♥</span> CardioAgent<span class="brand-light">Ops</span></a>
+        <a class="tool-link" href="http://localhost:5540" target="_blank" rel="noopener noreferrer">Redis status &amp; keys ↗</a>
+        <span class="service-status"><span class="status-dot"></span> Gateway ready</span>
+      </div>
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">CARDIO-ACOUSTIC WORKSPACE</p>
+        <h1 id="page-title">Upload a heart sound recording</h1>
+        <p class="intro-copy">Add a WAV phonocardiogram (PCG) recording. The selected ONNX audio model classifies it as normal or pathological, then three agents (Analyst → Cardiologist with ESC guideline retrieval → Auditor) write a plain-language, audited explanation.</p>
+      </section>
+    </div>
+  </header>
+
   <main class="page-shell">
-    <header class="topbar">
-      <a class="brand" href="/" aria-label="CardioAgent home"><span class="brand-mark" aria-hidden="true">♥</span> CardioAgent<span class="brand-light">Ops</span></a>
-      <a class="tool-link" href="http://localhost:5540" target="_blank" rel="noopener noreferrer">Redis status &amp; keys ↗</a>
-      <span class="service-status"><span class="status-dot"></span> Gateway ready</span>
-    </header>
-
-    <section class="intro" aria-labelledby="page-title">
-      <p class="eyebrow">CARDIO-ACOUSTIC WORKSPACE</p>
-      <h1 id="page-title">Upload a heart sound recording</h1>
-      <p class="intro-copy">Add a WAV recording to run the selected ONNX audio model, then the agent chain (Analyst → Cardiologist with ESC guideline retrieval → Auditor) writes a plain-language, audited explanation.</p>
-    </section>
-
     <section class="upload-card" aria-label="WAV file upload">
       <form id="upload-form">
         <div class="model-select-row">
           <label for="model-variant">Audio model</label>
           <select id="model-variant" name="model_variant">
-            <option value="svm_rbf">SVM RBF · exploratory candidate</option>
-            <option value="decision_tree">Decision Tree · exploratory</option>
+            <option value="svm_rbf">SVM RBF · selected model</option>
+            <option value="decision_tree">Decision Tree</option>
           </select>
           <small>Every benchmarked model that is loaded can be compared; the default is the one chosen by the recall-first selection rule.</small>
         </div>
@@ -48,12 +51,28 @@
           <button class="remove-file" id="remove-file" type="button" aria-label="Remove selected file">×</button>
         </div>
 
-        <button class="submit-button" id="submit-button" type="submit" disabled><span>Upload recording</span><span aria-hidden="true">→</span></button>
+        <button class="submit-button" id="submit-button" type="submit" disabled><span>Analyze recording</span><span aria-hidden="true">→</span></button>
       </form>
+
+      <div class="loader" id="loader" role="status" aria-live="polite" hidden>
+        <div class="heart" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 21s-7.5-4.6-10-9.3C.4 8.6 2.1 4.5 6 4.1c2.2-.2 3.9 1 6 3.2 2.1-2.2 3.8-3.4 6-3.2 3.9.4 5.6 4.5 4 7.6C19.5 16.4 12 21 12 21z"/></svg>
+        </div>
+        <svg class="ecg" viewBox="0 0 420 54" aria-hidden="true" preserveAspectRatio="none"><path d="M0 30h70l10-14 10 28 12-40 12 44 10-18h66l10-14 10 28 12-40 12 44 10-18h66l10-14 10 28 12-40 12 44 10-18h46"/></svg>
+        <p class="loader-title">Analyzing the heart sound…</p>
+        <ol class="steps" id="steps">
+          <li data-step="0">Uploading and validating the WAV file</li>
+          <li data-step="1">Audio model: filtering, MFCC features, classification</li>
+          <li data-step="2">Retrieving ESC guideline passages (RAG)</li>
+          <li data-step="3">Agents writing and auditing the explanation</li>
+        </ol>
+        <p class="loader-note">Usually 3–15 seconds.</p>
+      </div>
+
       <div class="notice" role="note"><span aria-hidden="true">ⓘ</span><span>Only WAV recordings are accepted. The model result and generated explanation are decision support, not a diagnosis.</span></div>
-      <div id="result" class="result" role="status" aria-live="polite" hidden></div>
+      <div id="result" class="result" aria-live="polite" hidden></div>
     </section>
-    <footer>Secure upload <span aria-hidden="true">·</span> CardioAgent-Ops API Gateway</footer>
   </main>
+  <footer>Secure upload <span aria-hidden="true">·</span> CardioAgent-Ops API Gateway</footer>
 </body>
 </html>

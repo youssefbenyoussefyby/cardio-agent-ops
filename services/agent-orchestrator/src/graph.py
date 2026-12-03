@@ -168,6 +168,8 @@ class Citation(BaseModel):
     version: str | None = None
     page: int
     score: float
+    # The retrieved passage itself, so the UI can show what the guideline says.
+    text: str | None = None
 
 
 class ExplainResponse(BaseModel):
@@ -306,6 +308,15 @@ async def _retrieve_guidelines(
     return status_value, passages
 
 
+CITATION_TEXT_CHARS = 1200
+
+
+def _display_text(raw: Any) -> str:
+    """PDF passage text for display: whitespace collapsed, no table-of-contents dot leaders."""
+    text = re.sub(r"\.{3,}", " ", str(raw))
+    return " ".join(text.split())[:CITATION_TEXT_CHARS]
+
+
 def _citations_from(passages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
@@ -314,6 +325,7 @@ def _citations_from(passages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "version": passage.get("version"),
             "page": int(passage.get("page", 1)),
             "score": float(passage.get("score", 0.0)),
+            "text": _display_text(passage.get("text", "")) or None,
         }
         for passage in passages
     ]
