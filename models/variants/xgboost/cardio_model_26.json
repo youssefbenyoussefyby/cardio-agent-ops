@@ -1,0 +1,108 @@
+{
+  "model_version": "xgboost_306288416f5a",
+  "lifecycle": "benchmark_variant",
+  "candidate": "xgboost_mfcc_mean_std_26_2k_v2",
+  "algorithm": "xgboost",
+  "feature_contract_version": "mfcc_mean_std_26_2k_v2",
+  "input_type": "mfcc_vector",
+  "output_type": "probabilities",
+  "n_features": 26,
+  "feature_names": [
+    "mfcc_1_mean",
+    "mfcc_2_mean",
+    "mfcc_3_mean",
+    "mfcc_4_mean",
+    "mfcc_5_mean",
+    "mfcc_6_mean",
+    "mfcc_7_mean",
+    "mfcc_8_mean",
+    "mfcc_9_mean",
+    "mfcc_10_mean",
+    "mfcc_11_mean",
+    "mfcc_12_mean",
+    "mfcc_13_mean",
+    "mfcc_1_std",
+    "mfcc_2_std",
+    "mfcc_3_std",
+    "mfcc_4_std",
+    "mfcc_5_std",
+    "mfcc_6_std",
+    "mfcc_7_std",
+    "mfcc_8_std",
+    "mfcc_9_std",
+    "mfcc_10_std",
+    "mfcc_11_std",
+    "mfcc_12_std",
+    "mfcc_13_std"
+  ],
+  "class_names": [
+    "normal",
+    "pathological"
+  ],
+  "threshold": 0.245925,
+  "pathological_recall": 0.8357,
+  "pathological_precision": 0.5528,
+  "specificity": 0.8011,
+  "selection_metric": "mean pathological recall over the 3 official test folds (tie tolerance 0.02 -> specificity); threshold = best specificity at OOF recall >= 0.8",
+  "cv_metrics": {
+    "recall_pathological_mean": 0.8357,
+    "recall_pathological_std": 0.0198,
+    "specificity_mean": 0.8011,
+    "specificity_std": 0.0122,
+    "precision_pathological_mean": 0.5528,
+    "precision_pathological_std": 0.0095,
+    "f1_pathological_mean": 0.6651,
+    "f1_pathological_std": 0.0027,
+    "balanced_accuracy_mean": 0.8184,
+    "balanced_accuracy_std": 0.0042,
+    "roc_auc_mean": 0.9,
+    "roc_auc_std": 0.0021,
+    "threshold_mean": 0.2202,
+    "threshold_std": 0.0131,
+    "recall_mean": 0.8357
+  },
+  "hyperparameters": {
+    "learning_rate": 0.05,
+    "max_depth": 5,
+    "scale_pos_weight": 1.0
+  },
+  "preprocessing": {
+    "feature_contract_version": "mfcc_mean_std_26_2k_v2",
+    "target_sample_rate_hz": 2000,
+    "bandpass_hz": [
+      25.0,
+      400.0
+    ],
+    "bandpass_order": 4,
+    "peak_normalization": true,
+    "n_mfcc": 13,
+    "n_mels": 64,
+    "n_fft": 256,
+    "hop_length": 32,
+    "fmin_hz": 20.0,
+    "fmax_hz": 1000.0,
+    "window_policy": "complete recording; no fixed crop or padding",
+    "aggregation": "coefficient-wise mean then population std (ddof=0) over frames"
+  },
+  "training": {
+    "protocol": "official 3-fold: fit on train_kfoldK, score once on test_kfoldK; inner StratifiedGroupKFold(5) by patient for search and OOF threshold",
+    "final_fit": "all recordings (grouped 5-fold search + OOF threshold), refit on all",
+    "n_records": 3783,
+    "seed": 42,
+    "git_sha": "565ed37",
+    "test_folds_used_for_tuning": false
+  },
+  "onnx": {
+    "input_name": "mfcc_vector",
+    "input_shape": [
+      null,
+      26
+    ],
+    "opset": 17,
+    "parity_rows": 512,
+    "max_probability_error": 2.8312206268310547e-07,
+    "decision_agreement": 1.0
+  },
+  "onnx_sha256": "306288416f5a1c5f451e2fc55c3cb35f5f40535de93e588bf9c9729528a56fc0",
+  "notes": "Research model trained on PhysioNet 2016 + PASCAL; not clinically validated."
+}

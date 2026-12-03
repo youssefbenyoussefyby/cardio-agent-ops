@@ -12,6 +12,9 @@ onnxruntime>=1.17.0
 onnx>=1.15.0
 scikit-learn>=1.4.0
 skl2onnx>=1.16.0
+# Random Forest is in scikit-learn; XGBoost and its ONNX converter are training-only.
+xgboost>=2.0.0
+onnxmltools>=1.12.0
 pydantic>=2.0.0
 httpx==0.27.2
 mlflow-skinny==3.18.0

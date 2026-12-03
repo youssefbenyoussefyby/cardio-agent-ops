@@ -1,5 +1,5 @@
-"""Benchmark Decision Tree and RBF-SVM on the official 3-fold protocol, then
-export the selected model for the audio engine.
+"""Benchmark the classical models (Decision Tree, RBF-SVM, Random Forest, XGBoost)
+on the official 3-fold protocol, then export them for the audio engine.
 
 Protocol (fixes the leakage found in the audit):
 
@@ -25,6 +25,9 @@ Usage (from services/audio-engine)::
 
     python -m src.train_benchmark --dataset ../../data/dset --export-dir ../../models
     python -m src.train_benchmark --dataset ../../data/dset --contract v1   # control, no export
+    # only some models; per-fold results for tools/merge_benchmark.py, the default slot is not touched:
+    python -m src.train_benchmark --dataset ../../data/dset --models random_forest,xgboost \
+        --export-dir ../../models --runs-dir ../../models/classical_runs
 """
 
 from __future__ import annotations
@@ -56,7 +59,8 @@ from src.selection import RECALL_TARGET, binary_metrics, pick_threshold, select_
 CLASS_NAMES = ["normal", "pathological"]
 SEED = 42
 INNER_SPLITS = 5
-MODEL_NAMES = ("decision_tree", "svm_rbf")
+MODEL_NAMES = ("decision_tree", "svm_rbf", "random_forest", "xgboost")
+TREE_ENSEMBLES = ("random_forest", "xgboost")
 
 
 # ---------------------------------------------------------------------------
@@ -144,9 +148,26 @@ def make_estimator(name: str):
         clf = DecisionTreeClassifier(class_weight="balanced", random_state=SEED)
     elif name == "svm_rbf":
         clf = SVC(kernel="rbf", class_weight="balanced", probability=True, random_state=SEED)
+    elif name == "random_forest":
+        from sklearn.ensemble import RandomForestClassifier
+
+        # n_jobs=1: the grid search already runs candidates in parallel.
+        clf = RandomForestClassifier(n_estimators=300, max_features="sqrt", class_weight="balanced",
+                                     random_state=SEED, n_jobs=1)
+    elif name == "xgboost":
+        from xgboost import XGBClassifier
+
+        # base_score fixed at 0.5: xgboost >= 2 otherwise estimates an intercept
+        # that the ONNX converter does not reproduce exactly.
+        clf = XGBClassifier(n_estimators=300, subsample=0.8, colsample_bytree=0.8, tree_method="hist",
+                            base_score=0.5, eval_metric="logloss", random_state=SEED, n_jobs=1)
     else:
         raise ValueError(name)
-    # The scaler is a no-op for trees but keeps one export path for both models.
+    if name in TREE_ENSEMBLES:
+        # Trees do not need scaling, and a float32 scaler in ONNX can flip a split
+        # near its threshold (measured: up to 0.07 probability error over 300 trees).
+        return Pipeline([("classifier", clf)])
+    # The scaler is a no-op for the single tree but keeps one export path for DT and SVM.
     return Pipeline([("scaler", StandardScaler()), ("classifier", clf)])
 
 
@@ -158,6 +179,16 @@ PARAM_GRIDS: dict[str, dict[str, list[Any]]] = {
     "svm_rbf": {
         "classifier__C": [0.3, 1.0, 3.0, 10.0],
         "classifier__gamma": ["scale", 0.01, 0.03, 0.1],
+    },
+    "random_forest": {
+        "classifier__max_depth": [None, 12],
+        "classifier__min_samples_leaf": [1, 5],
+    },
+    "xgboost": {
+        "classifier__max_depth": [3, 5],
+        "classifier__learning_rate": [0.05, 0.1],
+        # About 3.4 normal recordings per pathological one: let the search decide the weighting.
+        "classifier__scale_pos_weight": [1.0, 3.0],
     },
 }
 
@@ -193,9 +224,10 @@ def fit_with_oof_threshold(name: str, X: np.ndarray, y: np.ndarray, groups: np.n
 # ---------------------------------------------------------------------------
 # Benchmark
 # ---------------------------------------------------------------------------
-def run_folds(folds, recordings, X: np.ndarray, contract: str, mlflow) -> dict[str, Any]:
+def run_folds(folds, recordings, X: np.ndarray, contract: str, mlflow,
+              names: tuple[str, ...] = MODEL_NAMES) -> dict[str, Any]:
     index = {key: i for i, key in enumerate(recordings["key"])}
-    results: dict[str, list[dict[str, Any]]] = {name: [] for name in MODEL_NAMES}
+    results: dict[str, list[dict[str, Any]]] = {name: [] for name in names}
     for k in (1, 2, 3):
         tr_keys = folds[(folds.fold == k) & (folds.split == "train")]["key"].unique()
         te_keys = folds[(folds.fold == k) & (folds.split == "test")]["key"].unique()
@@ -207,7 +239,7 @@ def run_folds(folds, recordings, X: np.ndarray, contract: str, mlflow) -> dict[s
         y = recordings["label"].to_numpy()
         groups = recordings["patient_group"].to_numpy()
         sources = recordings["source"].to_numpy()
-        for name in MODEL_NAMES:
+        for name in names:
             started = time.time()
             model, params, thr, oof_auc = fit_with_oof_threshold(name, X[tr], y[tr], groups[tr])
             p_test = model.predict_proba(X[te])[:, 1]
@@ -256,7 +288,7 @@ def markdown_table(contract: str, summary: dict[str, Any]) -> str:
     lines = [f"Contract `{EXTRACTORS[contract][0]}` (3-fold test, mean ± std)", "",
              "| Model | Recall (pathological) | Specificity | Precision | F1 | ROC-AUC | Threshold |",
              "|---|---|---|---|---|---|---|"]
-    for name in MODEL_NAMES:
+    for name in summary:
         lines.append(f"| {name} | {cell(name, 'recall_pathological')} | {cell(name, 'specificity')} | "
                      f"{cell(name, 'precision_pathological')} | {cell(name, 'f1_pathological')} | "
                      f"{cell(name, 'roc_auc')} | {cell(name, 'threshold')} |")
@@ -266,11 +298,39 @@ def markdown_table(contract: str, summary: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 # Export
 # ---------------------------------------------------------------------------
+def _jsonable(value: Any) -> Any:
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def write_fold_runs(runs_dir: Path, contract_id: str, folds_by_model: dict[str, list[dict[str, Any]]]) -> None:
+    """One JSON per (model, fold), the format tools/merge_benchmark.py summarises."""
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    for name, rows in folds_by_model.items():
+        for row in rows:
+            out = {"model": name, "contract": contract_id, **row,
+                   "params": {k.split("__")[-1]: _jsonable(v) for k, v in row["params"].items()}}
+            path = runs_dir / f"{name}_fold{row['fold']}.json"
+            path.write_text(json.dumps(out, indent=2, default=_jsonable) + "\n", encoding="utf-8")
+
+
 def _git_sha() -> str:
     try:
         return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
     except Exception:
         return "unknown"
+
+
+def _register_xgboost_converter() -> None:
+    """Teach skl2onnx to convert an XGBClassifier inside a scikit-learn Pipeline."""
+    from onnxmltools.convert.xgboost.operator_converters.XGBoost import convert_xgboost
+    from skl2onnx import update_registered_converter
+    from skl2onnx.common.shape_calculator import calculate_linear_classifier_output_shapes
+    from xgboost import XGBClassifier
+
+    update_registered_converter(
+        XGBClassifier, "XGBoostXGBClassifier", calculate_linear_classifier_output_shapes, convert_xgboost,
+        options={"nocl": [True, False], "zipmap": [True, False, "columns"]},
+    )
 
 
 def export_model(model, name: str, threshold: float, summary: dict[str, float], params: dict[str, Any],
@@ -282,11 +342,13 @@ def export_model(model, name: str, threshold: float, summary: dict[str, float], 
     from skl2onnx.common.data_types import FloatTensorType
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    if name == "xgboost":
+        _register_xgboost_converter()
     onnx_model = convert_sklearn(
         model,
         initial_types=[("mfcc_vector", FloatTensorType([None, N_FEATURES]))],
         options={id(model.named_steps["classifier"]): {"zipmap": False}},
-        target_opset=17,
+        target_opset={"": 17, "ai.onnx.ml": 3} if name == "xgboost" else 17,
     )
     onnx.checker.check_model(onnx_model)
     onnx_path = out_dir / "cardio_model_26.onnx"
@@ -322,7 +384,7 @@ def export_model(model, name: str, threshold: float, summary: dict[str, float], 
                             f"(tie tolerance 0.02 -> specificity); threshold = best specificity "
                             f"at OOF recall >= {RECALL_TARGET}",
         "cv_metrics": {key: round(v, 4) for key, v in summary.items()},
-        "hyperparameters": {key.split("__")[-1]: v for key, v in params.items()},
+        "hyperparameters": {key.split("__")[-1]: _jsonable(v) for key, v in params.items()},
         "preprocessing": PREPROCESSING_CONTRACT,
         "training": {
             "protocol": "official 3-fold: fit on train_kfoldK, score once on test_kfoldK; "
@@ -344,13 +406,22 @@ def export_model(model, name: str, threshold: float, summary: dict[str, float], 
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="DT/SVM benchmark on the official 3-fold protocol")
+    parser = argparse.ArgumentParser(description="Classical-model benchmark on the official 3-fold protocol")
     parser.add_argument("--dataset", type=Path, required=True, help="folder with folds.csv and wav/")
     parser.add_argument("--contract", choices=sorted(EXTRACTORS), default="v2")
     parser.add_argument("--export-dir", type=Path, default=None,
                         help="models/ folder; the winner goes to cardio_model_26.*, both models to variants/<name>/")
     parser.add_argument("--report", type=Path, default=None, help="JSON benchmark report path")
+    parser.add_argument("--models", default=",".join(MODEL_NAMES),
+                        help=f"comma-separated subset of {', '.join(MODEL_NAMES)}")
+    parser.add_argument("--runs-dir", type=Path, default=None,
+                        help="write one JSON per (model, fold) here, for tools/merge_benchmark.py")
     args = parser.parse_args()
+    names = tuple(n.strip() for n in args.models.split(",") if n.strip())
+    unknown = sorted(set(names) - set(MODEL_NAMES))
+    if unknown or not names:
+        raise SystemExit(f"unknown model(s) {unknown}; choose from {', '.join(MODEL_NAMES)}")
+    subset = set(names) != set(MODEL_NAMES)
     warnings.filterwarnings("ignore", category=FutureWarning)
 
     mlflow = None
@@ -366,7 +437,9 @@ def main() -> int:
     folds = load_folds(args.dataset)
     recordings = recordings_table(folds)
     X = build_features(args.dataset, recordings, args.contract)
-    bench = run_folds(folds, recordings, X, args.contract, mlflow)
+    bench = run_folds(folds, recordings, X, args.contract, mlflow, names)
+    if args.runs_dir is not None:
+        write_fold_runs(args.runs_dir, EXTRACTORS[args.contract][0], bench["folds"])
     table = markdown_table(args.contract, bench["summary"])
     print("\n" + table + "\n")
 
@@ -380,19 +453,24 @@ def main() -> int:
         y = recordings["label"].to_numpy()
         groups = recordings["patient_group"].to_numpy()
         exported = {}
-        for name in MODEL_NAMES:
+        for name in names:
             model, params, thr, oof_auc = fit_with_oof_threshold(name, X, y, groups)
             meta = export_model(model, name, thr, bench["summary"][name], params, X, len(y),
                                 args.export_dir / "variants" / name,
-                                "selected" if name == winner else "benchmark_variant")
+                                "selected" if name == winner and not subset else "benchmark_variant")
             exported[name] = {"threshold": thr, "oof_roc_auc": oof_auc, "onnx_sha256": meta["onnx_sha256"]}
             print(f"exported {name}: thr={thr:.3f} oof_auc={oof_auc:.3f} sha={meta['onnx_sha256'][:12]}")
-        for suffix in ("onnx", "json"):
-            src = args.export_dir / "variants" / winner / f"cardio_model_26.{suffix}"
-            (args.export_dir / f"cardio_model_26.{suffix}").write_bytes(src.read_bytes())
         report["exported"] = exported
-        print(f"default model -> {args.export_dir / 'cardio_model_26.onnx'} ({winner})")
-        if mlflow is not None:
+        if subset:
+            # Selection across every model happens in tools/merge_benchmark.py;
+            # a partial run never replaces the served default.
+            print("subset run: default model unchanged; merge with tools/merge_benchmark.py")
+        else:
+            for suffix in ("onnx", "json"):
+                src = args.export_dir / "variants" / winner / f"cardio_model_26.{suffix}"
+                (args.export_dir / f"cardio_model_26.{suffix}").write_bytes(src.read_bytes())
+            print(f"default model -> {args.export_dir / 'cardio_model_26.onnx'} ({winner})")
+        if mlflow is not None and not subset:
             with mlflow.start_run(run_name=f"selected-{winner}"):
                 mlflow.set_tags({"model": winner, "stage": "selection"})
                 mlflow.log_metrics({k: v for k, v in bench["summary"][winner].items() if np.isfinite(v)})
