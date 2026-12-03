@@ -5,21 +5,40 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#041562">
   <title>PCG recording upload | CardioAgent-Ops</title>
-  <link rel="stylesheet" href="/static/upload.css">
-  <script src="/static/upload.js" defer></script>
+  <link rel="preload" href="/static/fonts/manrope-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/upload.css?v=4">
+  <script src="/static/upload.js?v=4" defer></script>
 </head>
 <body>
+  <!-- One icon set: 24px grid, 2px round stroke. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.4-9.3-9.2C1.4 7.8 3.6 4.5 7 4.5c2 0 3.4 1.1 5 3 1.6-1.9 3-3 5-3 3.4 0 5.6 3.3 4.3 6.8-1.8 4.8-9.3 9.2-9.3 9.2z"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M2 12h4l2.5-6 4 12 3-8 1.5 2H22"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4m0 0-4 4m4-4 4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h1m3-4v8m4-11v14m4-10v6m4-3h2"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8.5v.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 2.5 20h19L12 3.5z"/><path d="M12 10v4.5m0 2.5v.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.7L16.5 9.5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8 7.5 9.5 4.3-1.5 7.5-4.9 7.5-9.5V6L12 3z"/><path d="m9 12 2.2 2.2L15.5 10"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5v-13zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5v-13z"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
+    <symbol id="i-quote" viewBox="0 0 24 24"><path d="M9.5 7C6.5 8 5 10.3 5 13.5V17h4.5v-4.5H7c0-2 .9-3.3 2.9-4zM18.5 7c-3 1-4.5 3.3-4.5 6.5V17h4.5v-4.5H16c0-2 .9-3.3 2.9-4z"/></symbol>
+  </svg>
+
   <header class="site-header">
     <div class="page-shell">
-      <div class="topbar">
-        <a class="brand" href="/" aria-label="CardioAgent home"><span class="brand-mark" aria-hidden="true">♥</span> CardioAgent<span class="brand-light">Ops</span></a>
-        <a class="tool-link" href="http://localhost:5540" target="_blank" rel="noopener noreferrer">Redis status &amp; keys ↗</a>
-        <span class="service-status"><span class="status-dot"></span> Gateway ready</span>
-      </div>
+      <nav class="topbar" aria-label="Site">
+        <a class="brand" href="/" aria-label="CardioAgent-Ops home">
+          <span class="brand-mark" aria-hidden="true"><svg class="icon icon-fill"><use href="#i-heart"/></svg></span>
+          CardioAgent<span class="brand-light">Ops</span>
+        </a>
+        <a class="tool-link" href="http://localhost:5540" target="_blank" rel="noopener noreferrer">Redis status &amp; keys <svg class="icon icon-sm" aria-hidden="true"><use href="#i-ext"/></svg></a>
+        <span class="service-status"><span class="status-dot" aria-hidden="true"></span> Gateway ready</span>
+      </nav>
       <section class="intro" aria-labelledby="page-title">
-        <p class="eyebrow">CARDIO-ACOUSTIC WORKSPACE</p>
         <h1 id="page-title">Upload a heart sound recording</h1>
-        <p class="intro-copy">Add a WAV phonocardiogram (PCG) recording. The selected ONNX audio model classifies it as normal or pathological, then three agents (Analyst → Cardiologist with ESC guideline retrieval → Auditor) write a plain-language, audited explanation.</p>
+        <p class="intro-copy">Add a WAV phonocardiogram (PCG) recording. The selected ONNX audio model classifies it as normal or pathological, then three agents (Analyst, Cardiologist with ESC guideline retrieval, Auditor) write a plain-language, audited explanation.</p>
       </section>
     </div>
   </header>
@@ -36,9 +55,7 @@
           <small>Every benchmarked model that is loaded can be compared; the default is the one chosen by the recall-first selection rule.</small>
         </div>
         <label class="drop-zone" id="drop-zone" for="audio-file">
-          <span class="upload-icon" aria-hidden="true">
-            <svg viewBox="0 0 48 48" fill="none"><path d="M24 31V9m0 0-8 8m8-8 8 8M10 29v9a3 3 0 0 0 3 3h22a3 3 0 0 0 3-3v-9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </span>
+          <span class="upload-icon" aria-hidden="true"><svg class="icon"><use href="#i-upload"/></svg></span>
           <span class="drop-title">Drop your WAV file here</span>
           <span class="drop-subtitle">or <span class="browse-link">browse files</span> on your device</span>
           <input id="audio-file" name="file" type="file" accept=".wav,audio/wav,audio/x-wav" required>
@@ -46,33 +63,36 @@
         </label>
 
         <div class="selected-file" id="selected-file" hidden>
-          <span class="file-badge" aria-hidden="true">WAV</span>
+          <span class="file-badge" aria-hidden="true"><svg class="icon"><use href="#i-wave"/></svg></span>
           <span class="file-meta"><strong id="file-name"></strong><small id="file-size"></small></span>
-          <button class="remove-file" id="remove-file" type="button" aria-label="Remove selected file">×</button>
+          <button class="remove-file" id="remove-file" type="button" aria-label="Remove selected file"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
         </div>
 
-        <button class="submit-button" id="submit-button" type="submit" disabled><span>Analyze recording</span><span aria-hidden="true">→</span></button>
+        <button class="submit-button" id="submit-button" type="submit" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-pulse"/></svg><span>Analyze recording</span>
+        </button>
       </form>
 
       <div class="loader" id="loader" role="status" aria-live="polite" hidden>
-        <div class="heart" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 21s-7.5-4.6-10-9.3C.4 8.6 2.1 4.5 6 4.1c2.2-.2 3.9 1 6 3.2 2.1-2.2 3.8-3.4 6-3.2 3.9.4 5.6 4.5 4 7.6C19.5 16.4 12 21 12 21z"/></svg>
+        <div class="loader-visual" aria-hidden="true">
+          <svg class="heart" viewBox="0 0 24 24"><use href="#i-heart"/></svg>
+          <svg class="ecg" viewBox="0 0 420 60" preserveAspectRatio="none"><path d="M0 34h70l10-14 10 28 12-44 12 48 10-18h66l10-14 10 28 12-44 12 48 10-18h66l10-14 10 28 12-44 12 48 10-18h46"/></svg>
         </div>
-        <svg class="ecg" viewBox="0 0 420 54" aria-hidden="true" preserveAspectRatio="none"><path d="M0 30h70l10-14 10 28 12-40 12 44 10-18h66l10-14 10 28 12-40 12 44 10-18h66l10-14 10 28 12-40 12 44 10-18h46"/></svg>
-        <p class="loader-title">Analyzing the heart sound…</p>
+        <p class="loader-title">Listening to the heart sound…</p>
         <ol class="steps" id="steps">
-          <li data-step="0">Uploading and validating the WAV file</li>
-          <li data-step="1">Audio model: filtering, MFCC features, classification</li>
-          <li data-step="2">Retrieving ESC guideline passages (RAG)</li>
-          <li data-step="3">Agents writing and auditing the explanation</li>
+          <li>Uploading and validating the WAV file</li>
+          <li>Audio model: filtering, MFCC features, classification</li>
+          <li>Retrieving ESC guideline passages</li>
+          <li>Agents writing and auditing the explanation</li>
         </ol>
         <p class="loader-note">Usually 3–15 seconds.</p>
       </div>
 
-      <div class="notice" role="note"><span aria-hidden="true">ⓘ</span><span>Only WAV recordings are accepted. The model result and generated explanation are decision support, not a diagnosis.</span></div>
-      <div id="result" class="result" aria-live="polite" hidden></div>
+      <p class="notice"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-info"/></svg><span>Only WAV recordings are accepted. The model result and generated explanation are decision support, not a diagnosis.</span></p>
     </section>
+
+    <section id="result" class="result" aria-live="polite" aria-label="Analysis result" hidden></section>
   </main>
-  <footer>Secure upload <span aria-hidden="true">·</span> CardioAgent-Ops API Gateway</footer>
+  <footer>Secure upload · CardioAgent-Ops API Gateway</footer>
 </body>
 </html>
