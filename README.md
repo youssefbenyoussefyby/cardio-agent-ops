@@ -108,6 +108,25 @@ GRAFANA_ADMIN_PASSWORD=your-strong-local-password
 
 ### 2. Build and start the stack
 
+One script runs the whole project (Git Bash on Windows, or `.\run.ps1 <command>` from PowerShell; Linux and macOS):
+
+```bash
+./run.sh up          # build + start Compose, index the guidelines, sync MLflow, pre-flight check (prints READY)
+./run.sh check       # 8 services healthy + 3 real analyses through the agent chain
+./run.sh status      # containers and health;  ./run.sh logs [service];  ./run.sh down
+./run.sh test        # pytest suite
+./run.sh train       # re-run the classical benchmark (DT, SVM, Random Forest, XGBoost) and merge all results
+./run.sh k8s         # deploy the same images on the current Kubernetes context (k8s/, kustomize)
+./run.sh k8s-status  # pods, services, volumes;  ./run.sh k8s-down removes the namespace
+```
+
+`./run.sh k8s` needs `kubectl` and a cluster (Docker Desktop → Settings → Kubernetes → Enable, or kind/minikube).
+It builds the images plus a `cardio-agent-ops/models` image carrying the ONNX models, creates the Secret from
+`.env`, applies `k8s/`, waits for every rollout and port-forwards each UI at its Compose port + 10000
+(gateway http://localhost:18005). See [`docs/REPORT.md` §9](docs/REPORT.md).
+
+The manual equivalent of `./run.sh up`:
+
 ```bash
 docker compose up --build -d
 docker compose ps
@@ -156,7 +175,29 @@ curl -F "file=@sample.wav" http://localhost:8005/analyze_pcg
 
 ## ML Pipeline
 
-Offline dataset validation, feature generation, cross-validation benchmarking, ensemble experiments, and ONNX export live in the **8 Google Colab notebooks** under [`notebooks/`](notebooks/) (see also [`notebooks/README.md`](notebooks/README.md)):
+Training runs from two versioned, tested scripts on the official 3-fold protocol (patient-grouped inner splits,
+test fold scored once):
+
+- [`services/audio-engine/src/train_benchmark.py`](services/audio-engine/src/train_benchmark.py): Decision Tree, SVM-RBF, Random Forest, XGBoost on 26 MFCC statistics (`./run.sh train`);
+- [`services/audio-engine/src/train_deep.py`](services/audio-engine/src/train_deep.py): Custom CNN, ResNet18 transfer, Transformer-CNN on 2 s log-mel windows;
+- [`tools/merge_benchmark.py`](tools/merge_benchmark.py) merges every model into [`models/benchmark_report.json`](models/benchmark_report.json) and applies the selection rule (highest pathological recall; within 0.02, best specificity).
+
+| Model | Recall (pathological) | Specificity | ROC-AUC |
+|---|---|---|---|
+| XGBoost | 0.836 ± 0.020 | 0.801 ± 0.012 | 0.900 |
+| Random Forest | 0.819 ± 0.012 | 0.810 ± 0.007 | 0.899 |
+| **SVM-RBF (selected, default)** | 0.817 ± 0.019 | 0.840 ± 0.004 | 0.912 |
+| Custom CNN | 0.791 ± 0.050 | 0.830 ± 0.027 | 0.898 |
+| Decision Tree | 0.772 ± 0.039 | 0.746 ± 0.045 | 0.838 |
+| ResNet18 transfer | 0.766 ± 0.065 | 0.902 ± 0.026 | 0.929 |
+| Transformer-CNN | training | | |
+
+All six finished models are served as variants (`GET /api/models`, the UI's model menu). The executed notebooks
+[`20_train_classical_models`](notebooks/20_train_classical_models.ipynb), [`21_train_deep_models`](notebooks/21_train_deep_models.ipynb)
+and [`22_benchmark_selection_serving`](notebooks/22_benchmark_selection_serving.ipynb) walk through training,
+selection, MLflow and serving with the real code. The full write-up is [`docs/REPORT.md`](docs/REPORT.md) §3.
+
+**Earlier exploration (not the source of the served models).** The **8 Google Colab notebooks** below came first (see also [`notebooks/README.md`](notebooks/README.md)):
 
 1. [`01_dataset_validation.ipynb`](notebooks/01_dataset_validation.ipynb) — Optional comprehensive Drive audit: validates directory layout and `.wav`/`.data`/`.png` triplets, scans file integrity/duplicates/overlaps, and writes a manifest and report.
 2. [`02_preprocessing.ipynb`](notebooks/02_preprocessing.ipynb) — Fast path: uses the user-confirmed `.data` MFCC sidecars for classical models and `.png` Mel-spectrograms for deep models, pairs exact base names, and packages `cardio_feature_cache.zip`. It does not set a WAV window size.

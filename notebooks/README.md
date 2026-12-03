@@ -1,4 +1,32 @@
-# Colab workflow
+# Notebooks
+
+## Start here: the executed notebooks (committed with outputs and figures)
+
+| Notebook | What it shows |
+|---|---|
+| `01_eda_data_wrangling.ipynb` | Merge PhysioNet a–f + PASCAL, 2 kHz harmonisation, fold/leakage checks, feature mining |
+| `20_train_classical_models.ipynb` | Replays fold 1 of the real DT/SVM training (grouped grid search → out-of-fold threshold → refit → test once) and checks it reproduces `models/benchmark_report.json` |
+| `21_train_deep_models.ipynb` | Mel-window input, the 3 architectures, the training loop run for 3 epochs, the full loss curves of every real run, the exported ONNX metadata |
+| `22_benchmark_selection_serving.ipynb` | The benchmark across all candidates, the selection rule as code, the runs read back from MLflow, the served ONNX models run by the engine's own `AudioEngine` class |
+| `13_qlora_qwen7b_kaggle.ipynb` | QLoRA fine-tuning of Qwen2.5-7B on a Kaggle T4 (run on Kaggle) |
+
+Notebooks 20–22 import the real training code (`services/audio-engine/src/`), so they cannot drift from it.
+They are read-only: nothing is written to `models/` or MLflow. Figures go to `docs/figures/training/`.
+
+Open them in Jupyter with the training environment (Python 3.11 with `requirements-train.txt` plus `jupyterlab`):
+
+```bash
+jupyter lab notebooks/
+# re-run one (classical ~5 min, deep ~5 min on CPU, benchmark ~1 min):
+jupyter nbconvert --to notebook --execute --inplace notebooks/20_train_classical_models.ipynb
+```
+
+## Exploratory Colab notebooks (02–12, not executed)
+
+These are the earlier exploration and are kept for history. The training they describe moved to the
+versioned scripts above.
+
+### Colab workflow
 
 > **Deployable training is not in these notebooks.** The served model is trained from the WAV files with `services/audio-engine/src/train_benchmark.py` (2 kHz contract, official 3-fold protocol). The notebooks below read the 44.1 kHz `.data`/`.png` sidecars and are exploratory; models they export use the retired `mfcc_mean_std_26_v1` contract and are refused by the audio engine. Never score on test folds after training on the union of `train_kfold1..3`.
 

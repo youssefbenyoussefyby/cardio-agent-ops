@@ -13,6 +13,7 @@
   const LABELS = {
     svm_rbf: 'SVM RBF', decision_tree: 'Decision Tree', custom_cnn: 'Custom CNN',
     resnet18: 'ResNet18 transfer', transformer_cnn: 'Transformer-CNN',
+    random_forest: 'Random Forest', xgboost: 'XGBoost',
   };
   fetch('/api/models')
     .then((response) => (response.ok ? response.json() : null))

@@ -521,3 +521,74 @@ def test_guideline_query_uses_guideline_vocabulary_and_descriptors(monkeypatch):
 
     normal = graph._guideline_query({"predicted_class": "normal", "pathological_probability": 0.1})
     assert "classified normal (low probability" in normal and "none reported" in normal
+
+
+# ---------------------------------------------------------------------------
+# Provider robustness: rate limits and prompt requirements
+# ---------------------------------------------------------------------------
+def test_rate_limited_call_waits_once_then_succeeds(monkeypatch):
+    graph = _load_graph(monkeypatch, LLM_PROVIDER="groq", GROQ_API_KEY="k",
+                        GROQ_MODEL="openai/gpt-oss-120b", LLM_REASONING_EFFORT="low")
+    sent, slept = [], []
+
+    class _Response:
+        def __init__(self, status, headers=None):
+            self.status_code = status
+            self.headers = headers or {}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise graph.httpx.HTTPStatusError("err", request=None, response=None)
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok text"}}], "usage": {}}
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, *a, **kwargs):
+            sent.append(kwargs["json"])
+            return _Response(429, {"retry-after": "2"}) if len(sent) == 1 else _Response(200)
+
+    async def _sleep(seconds):
+        slept.append(seconds)
+
+    monkeypatch.setattr(graph.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(graph.asyncio, "sleep", _sleep)
+    text, _ = graph.asyncio.run(graph._call_llm("prompt"))
+    assert text == "ok text" and len(sent) == 2 and slept == [2.0]
+    assert sent[0]["reasoning_effort"] == "low"
+
+
+def test_retry_after_is_bounded(monkeypatch):
+    graph = _load_graph(monkeypatch, LLM_MAX_RETRY_WAIT_SECONDS="30")
+
+    class _R:
+        def __init__(self, status, headers):
+            self.status_code, self.headers = status, headers
+
+    assert graph._retry_after_seconds(_R(200, {})) is None
+    assert graph._retry_after_seconds(_R(429, {"retry-after": "3.5"})) == 3.5
+    assert graph._retry_after_seconds(_R(429, {"retry-after": "600"})) is None  # daily quota: fail fast
+    assert graph._retry_after_seconds(_R(429, {})) == 5.0
+
+
+def test_prompt_states_the_auditor_requirements_and_revision_fixes(monkeypatch):
+    graph = _load_graph(monkeypatch)
+    findings = {"predicted_class": "pathological", "pathological_probability": 0.959}
+    passages = [{"text": "50% of patients ...", "title": "ESC", "page": 3}]
+    prompt = graph._build_cardiologist_prompt(findings, {}, "retrieved", passages)
+    assert "96%" in prompt and "This is not a diagnosis." in prompt and '"guideline"' in prompt
+    audit = {"passed": False, "failed_checks": ["probability_consistent"], "notes": "Failed checks: probability_consistent"}
+    revised = graph._build_cardiologist_prompt(findings, {}, "retrieved", passages, audit)
+    assert "remove every other percentage" in revised
+    # Every Auditor check has a revision hint the LLM can act on.
+    report = graph._audit_explanation("", findings, [], passages)
+    assert set(report["checks"]) <= set(graph._REVISION_HINTS)

@@ -1,0 +1,44 @@
+# Qdrant: the guideline vector store (filled by run.sh through the RAG engine).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vector-db
+spec:
+  replicas: 1
+  strategy: {type: Recreate}  # one writer on the ReadWriteOnce volume
+  selector:
+    matchLabels: {app: vector-db}
+  template:
+    metadata:
+      labels: {app: vector-db}
+    spec:
+      containers:
+        - name: qdrant
+          image: qdrant/qdrant:v1.20.3
+          ports:
+            - {name: http, containerPort: 6333}
+            - {name: grpc, containerPort: 6334}
+          readinessProbe:
+            httpGet: {path: /readyz, port: 6333}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /livez, port: 6333}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: storage, mountPath: /qdrant/storage}
+      volumes:
+        - name: storage
+          persistentVolumeClaim: {claimName: qdrant-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vector-db
+spec:
+  selector: {app: vector-db}
+  ports:
+    - {name: http, port: 6333, targetPort: 6333}
+    - {name: grpc, port: 6334, targetPort: 6334}

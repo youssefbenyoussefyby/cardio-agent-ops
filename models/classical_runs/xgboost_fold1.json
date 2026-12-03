@@ -1,0 +1,55 @@
+{
+  "model": "xgboost",
+  "contract": "mfcc_mean_std_26_2k_v2",
+  "fold": 1,
+  "params": {
+    "learning_rate": 0.05,
+    "max_depth": 5,
+    "scale_pos_weight": 1.0
+  },
+  "oof_roc_auc": 0.9109984396400108,
+  "n_train": 2405,
+  "n_test": 1260,
+  "per_source_recall": {
+    "a": {
+      "n_pathological": 104,
+      "recall": 0.8076923076923077
+    },
+    "b": {
+      "n_pathological": 34,
+      "recall": 0.7352941176470589
+    },
+    "c": {
+      "n_pathological": 10,
+      "recall": 0.9
+    },
+    "d": {
+      "n_pathological": 10,
+      "recall": 1.0
+    },
+    "e": {
+      "n_pathological": 56,
+      "recall": 0.9642857142857143
+    },
+    "f": {
+      "n_pathological": 14,
+      "recall": 1.0
+    },
+    "pascal": {
+      "n_pathological": 58,
+      "recall": 0.6724137931034483
+    }
+  },
+  "recall_pathological": 0.8216783216783217,
+  "specificity": 0.8059548254620124,
+  "precision_pathological": 0.5542452830188679,
+  "f1_pathological": 0.6619718309859155,
+  "accuracy": 0.8095238095238095,
+  "balanced_accuracy": 0.813816573570167,
+  "roc_auc": 0.8970182794618113,
+  "threshold": 0.22654935717582703,
+  "tp": 235,
+  "tn": 785,
+  "fp": 189,
+  "fn": 51
+}

@@ -1,0 +1,87 @@
+{
+  "model_version": "custom_cnn_317ddbd9f40e",
+  "lifecycle": "benchmark_variant",
+  "candidate": "custom_cnn_mel_64x126_2k_v2",
+  "algorithm": "custom_cnn",
+  "feature_contract_version": "mel_64x126_2k_v2",
+  "input_type": "mel_windows",
+  "input_shape": [
+    null,
+    1,
+    64,
+    126
+  ],
+  "output_type": "logits",
+  "class_names": [
+    "normal",
+    "pathological"
+  ],
+  "threshold": 0.896287,
+  "pathological_recall": 0.7914,
+  "pathological_precision": 0.5796,
+  "specificity": 0.8295,
+  "selection_metric": "mean pathological recall over the 3 official test folds (tie tolerance 0.02 -> specificity); threshold = best specificity at recall >= 0.8 on a 15% patient hold-out",
+  "cv_metrics": {
+    "recall_pathological_mean": 0.7914,
+    "recall_pathological_std": 0.05,
+    "specificity_mean": 0.8295,
+    "specificity_std": 0.0273,
+    "precision_pathological_mean": 0.5796,
+    "precision_pathological_std": 0.0274,
+    "f1_pathological_mean": 0.6673,
+    "f1_pathological_std": 0.0091,
+    "balanced_accuracy_mean": 0.8104,
+    "balanced_accuracy_std": 0.0129,
+    "roc_auc_mean": 0.8982,
+    "roc_auc_std": 0.0079,
+    "threshold_mean": 0.699,
+    "threshold_std": 0.1703,
+    "recall_mean": 0.7914
+  },
+  "preprocessing": {
+    "feature_contract_version": "mel_64x126_2k_v2",
+    "target_sample_rate_hz": 2000,
+    "bandpass_hz": [
+      25.0,
+      400.0
+    ],
+    "bandpass_order": 4,
+    "peak_normalization": true,
+    "n_mels": 64,
+    "n_fft": 256,
+    "hop_length": 32,
+    "fmin_hz": 20.0,
+    "fmax_hz": 1000.0,
+    "db_reference": 1.0,
+    "db_floor": -100.0,
+    "window_frames": 126,
+    "window_step_frames": 63,
+    "window_normalization": "per-window zero mean, unit std",
+    "aggregation": "mean of window pathological probabilities"
+  },
+  "training": {
+    "protocol": "official 3-fold: fit on train_kfoldK, score once on test_kfoldK; 15% patient hold-out inside the training fold for early stopping and threshold",
+    "final_fit": "all recordings: 85% fit, 15% patient hold-out for early stopping and threshold",
+    "best_epoch": 9,
+    "holdout_roc_auc": 0.9196,
+    "n_records": 3783,
+    "seed": 42,
+    "git_sha": "6a34661",
+    "test_folds_used_for_tuning": false
+  },
+  "onnx": {
+    "input_name": "mel_window",
+    "input_shape": [
+      null,
+      1,
+      64,
+      126
+    ],
+    "output_name": "logits",
+    "opset": 17,
+    "parity_windows": 64,
+    "max_logit_error": 2.8014183044433594e-06
+  },
+  "onnx_sha256": "317ddbd9f40e84216df52feb841f2090aab5aebb23359c57f604693a38844e5c",
+  "notes": "Research model trained on PhysioNet 2016 + PASCAL; not clinically validated."
+}

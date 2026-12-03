@@ -274,3 +274,6 @@ mlruns/
 
 # ESC guideline PDFs are copyrighted: only the manifest is versioned.
 /guidelines/*.pdf
+
+# run.sh k8s background port-forwards
+.k8s-port-forward.pids

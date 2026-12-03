@@ -1,0 +1,61 @@
+# Single entry point: web UI + POST /analyze_pcg. Stateless; uploads are scratch.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: api-gateway}
+  template:
+    metadata:
+      labels: {app: api-gateway}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+      containers:
+        - name: api-gateway
+          image: cardio-agent-ops/api-gateway:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: {name: cardio-config}
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: uploads, mountPath: /data/uploads}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 50Mi}
+        - name: uploads
+          emptyDir: {sizeLimit: 200Mi}
+---
+# NodePort 30805 for clusters that expose node ports on localhost; run.sh also
+# port-forwards it to http://localhost:8005 like Compose.
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+spec:
+  type: NodePort
+  selector: {app: api-gateway}
+  ports:
+    - port: 8000
+      targetPort: 8000
+      nodePort: 30805

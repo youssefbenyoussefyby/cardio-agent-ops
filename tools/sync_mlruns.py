@@ -14,9 +14,18 @@ is skipped, so it can be re-run after new folds finish.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import tempfile
 from pathlib import Path
+
+# The training evidence is a file store; MLflow >= 3.x refuses to open one unless allowed.
+os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
+os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
+# MLflow prints emoji; a Windows console (cp1252) would raise on them.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_TAG = "sync.source_run_id"

@@ -50,8 +50,28 @@ def test_merge_keeps_controls_and_applies_the_selection_rule(tmp_path):
     assert [r["name"] for r in again["results"]] == [r["name"] for r in merged["results"]]
 
 
-def test_incomplete_deep_model_is_refused(tmp_path):
+def test_model_still_training_is_pending_not_merged(tmp_path):
+    report = json.loads((ROOT / "models" / "benchmark_report.json").read_text(encoding="utf-8"))
     runs = tmp_path / "runs"
-    _write(runs, "custom_cnn", [0.7, 0.7], 0.8)
+    _write(runs, "transformer_cnn", [0.7, 0.7], 0.8)
+    merged = merge_benchmark.merge(report, runs)
+    assert merged["pending"] == ["transformer_cnn"]
+    assert "transformer_cnn" not in merged["candidates"]
+
+
+def test_wrong_fold_set_is_refused(tmp_path):
+    runs = tmp_path / "runs"
+    _write(runs, "custom_cnn", [0.7, 0.7, 0.7], 0.8)
+    (runs / "custom_cnn_fold3.json").rename(runs / "custom_cnn_fold2b.json")
+    (runs / "custom_cnn_fold2b.json").write_text(json.dumps(_fold("custom_cnn", 2, 0.7, 0.8)), encoding="utf-8")
     with pytest.raises(ValueError, match="folds 1-3"):
         merge_benchmark.merge({"results": []}, runs)
+
+
+def test_classical_runs_join_the_same_selection(tmp_path):
+    report = json.loads((ROOT / "models" / "benchmark_report.json").read_text(encoding="utf-8"))
+    classical = tmp_path / "classical"
+    _write(classical, "random_forest", [0.75, 0.76, 0.77], 0.85)
+    merged = merge_benchmark.merge(report, tmp_path / "none", classical)
+    rf = next(r for r in merged["results"] if r["name"] == "random_forest")
+    assert rf["recall_pathological_mean"] == pytest.approx(0.76) and "random_forest" in merged["candidates"]
