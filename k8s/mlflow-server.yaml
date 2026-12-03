@@ -1,0 +1,57 @@
+# MLflow tracking server: sqlite backend + proxied artifacts on one volume.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow-server
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: mlflow-server}
+  template:
+    metadata:
+      labels: {app: mlflow-server}
+    spec:
+      containers:
+        - name: mlflow
+          image: ghcr.io/mlflow/mlflow:v3.18.0
+          command: ["sh", "-c"]
+          args:
+            - >-
+              mlflow db upgrade sqlite:////mlflow/mlflow.db || true;
+              mlflow server --backend-store-uri sqlite:////mlflow/mlflow.db
+              --default-artifact-root mlflow-artifacts:/ --artifacts-destination /mlflow/artifacts
+              --serve-artifacts --host 0.0.0.0 --port 5000 --workers 1
+              --allowed-hosts 'mlflow-server,mlflow-server:5000,localhost,localhost:5000,127.0.0.1,127.0.0.1:5000'
+          env:
+            - {name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION, value: "false"}
+          ports:
+            - containerPort: 5000
+          readinessProbe:
+            httpGet: {path: /health, port: 5000}
+            periodSeconds: 10
+          startupProbe:
+            httpGet: {path: /health, port: 5000}
+            periodSeconds: 5
+            failureThreshold: 36
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /mlflow}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: mlflow-data}
+        - name: tmp
+          emptyDir: {sizeLimit: 200Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow-server
+spec:
+  selector: {app: mlflow-server}
+  ports:
+    - port: 5000
+      targetPort: 5000

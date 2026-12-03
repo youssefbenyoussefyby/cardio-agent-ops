@@ -1,0 +1,28 @@
+# CardioAgent-Ops on Kubernetes: `kubectl apply -k k8s/` (or `./run.sh k8s`).
+#
+# Same services, names and ports as docker-compose.yml, so every in-cluster URL
+# (http://audio-engine:8001, http://mlflow-server:5000, ...) is unchanged.
+# Created by run.sh, not stored here:
+#   - Secret cardio-secrets (GROQ_API_KEY, Grafana password) from .env
+#   - ConfigMaps prometheus-config, grafana-provisioning, grafana-dashboards
+#     from docker/prometheus and docker/grafana (one source of truth with Compose)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: cardio-agent-ops
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: cardio-agent-ops
+    includeSelectors: false
+resources:
+  - namespace.yaml
+  - config.yaml
+  - storage.yaml
+  - redis.yaml
+  - vector-db.yaml
+  - mlflow-server.yaml
+  - audio-engine.yaml
+  - rag-engine.yaml
+  - agent-orchestrator.yaml
+  - api-gateway.yaml
+  - prometheus.yaml
+  - grafana.yaml

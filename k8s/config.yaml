@@ -1,0 +1,33 @@
+# Non-secret settings shared by the services (the Compose .env equivalent).
+# GROQ_API_KEY lives in the Secret cardio-secrets, created by run.sh from .env.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cardio-config
+data:
+  MLFLOW_TRACKING_URI: http://mlflow-server:5000
+  # audio-engine
+  MODEL_DIR: /app/models
+  MODEL_PATH: /app/models/cardio_model_26.onnx
+  MODEL_META_PATH: /app/models/cardio_model_26.json
+  # rag-engine
+  QDRANT_URL: http://vector-db:6333
+  QDRANT_COLLECTION: cardio_guidelines
+  EMBEDDING_MODEL: sentence-transformers/all-MiniLM-L6-v2
+  HF_HOME: /home/appuser/.cache/huggingface
+  # agent-orchestrator
+  LLM_PROVIDER: groq
+  GROQ_BASE_URL: https://api.groq.com/openai/v1
+  GROQ_MODEL: openai/gpt-oss-120b
+  LLM_TIMEOUT_SECONDS: "60"
+  LLM_REASONING_EFFORT: low
+  GRAPH_MODE: multi
+  GRAPH_MAX_REVISIONS: "1"
+  RAG_ENGINE_URL: http://rag-engine:8003
+  AUDIO_ENGINE_HOST: http://audio-engine:8001
+  # api-gateway
+  AUDIO_ENGINE_URL: http://audio-engine:8001
+  ORCHESTRATOR_URL: http://agent-orchestrator:8002
+  ORCHESTRATOR_TIMEOUT_SECONDS: "180"
+  REDIS_URL: redis://redis:6379/0
+  REDIS_CACHE_TTL_SECONDS: "3600"

@@ -1,0 +1,58 @@
+# LangGraph chain: Analyst -> Cardiologist (RAG + LLM) -> Auditor.
+# Stateless, so it can scale horizontally; the LLM key comes from a Secret.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-orchestrator
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: agent-orchestrator}
+  template:
+    metadata:
+      labels: {app: agent-orchestrator}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+      containers:
+        - name: agent-orchestrator
+          image: cardio-agent-ops/agent-orchestrator:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: {name: cardio-config}
+          env:
+            - name: GROQ_API_KEY
+              valueFrom:
+                secretKeyRef: {name: cardio-secrets, key: GROQ_API_KEY, optional: true}
+          ports:
+            - containerPort: 8002
+          readinessProbe:
+            httpGet: {path: /health, port: 8002}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: 8002}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 50Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-orchestrator
+spec:
+  selector: {app: agent-orchestrator}
+  ports:
+    - port: 8002
+      targetPort: 8002

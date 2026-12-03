@@ -1,0 +1,59 @@
+# RAG engine: PDF ingestion, local embeddings (MiniLM), retrieval from Qdrant.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rag-engine
+spec:
+  replicas: 1
+  strategy: {type: Recreate}  # the embedding cache volume is ReadWriteOnce
+  selector:
+    matchLabels: {app: rag-engine}
+  template:
+    metadata:
+      labels: {app: rag-engine}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+      containers:
+        - name: rag-engine
+          image: cardio-agent-ops/rag-engine:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: {name: cardio-config}
+          ports:
+            - containerPort: 8003
+          # First start downloads the embedding model (~90 MB) into the cache volume.
+          startupProbe:
+            httpGet: {path: /health, port: 8003}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health, port: 8003}
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 250m, memory: 384Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: hf-cache, mountPath: /home/appuser/.cache/huggingface}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: hf-cache
+          persistentVolumeClaim: {claimName: embedding-model-cache}
+        - name: tmp
+          emptyDir: {sizeLimit: 200Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rag-engine
+spec:
+  selector: {app: rag-engine}
+  ports:
+    - port: 8003
+      targetPort: 8003

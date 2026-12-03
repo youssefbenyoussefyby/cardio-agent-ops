@@ -181,6 +181,7 @@ services:
     build:
       context: ./services/rag-engine
       dockerfile: Dockerfile
+    image: cardio-agent-ops/rag-engine:latest
     container_name: cardio-rag-engine
     restart: unless-stopped
     ports:
@@ -227,6 +228,7 @@ services:
     build:
       context: ./services/agent-orchestrator
       dockerfile: Dockerfile
+    image: cardio-agent-ops/agent-orchestrator:latest
     container_name: cardio-agent-orchestrator
     restart: unless-stopped
     ports:
@@ -276,6 +278,7 @@ services:
     build:
       context: ./services/api-gateway
       dockerfile: Dockerfile
+    image: cardio-agent-ops/api-gateway:latest
     container_name: cardio-api-gateway
     restart: unless-stopped
     ports:

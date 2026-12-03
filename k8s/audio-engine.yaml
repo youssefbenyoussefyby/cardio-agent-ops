@@ -1,0 +1,79 @@
+# Audio engine: preprocessing + ONNX Runtime inference for every model variant.
+# The models come from the versioned image cardio-agent-ops/models (initContainer),
+# so a model update is an image update with a rollout and a rollback, like code.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: audio-engine
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: audio-engine}
+  template:
+    metadata:
+      labels: {app: audio-engine}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+      initContainers:
+        - name: load-models
+          image: cardio-agent-ops/models:latest
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "cp -R /models/. /app/models/ && ls -R /app/models"]
+          volumeMounts:
+            - {name: models, mountPath: /app/models}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      containers:
+        - name: audio-engine
+          image: cardio-agent-ops/audio-engine:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: {name: cardio-config}
+          ports:
+            - containerPort: 8001
+          # The first start compiles the librosa/numba paths (warm-up); /ready
+          # turns 200 only after it, so no request hits a cold engine.
+          startupProbe:
+            httpGet: {path: /ready, port: 8001}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /ready, port: 8001}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: 8001}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 250m, memory: 384Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: models, mountPath: /app/models, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: cache, mountPath: /home/appuser/.cache}
+      volumes:
+        - name: models
+          emptyDir: {sizeLimit: 200Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 50Mi}
+        - name: cache
+          emptyDir: {sizeLimit: 100Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: audio-engine
+spec:
+  selector: {app: audio-engine}
+  ports:
+    - port: 8001
+      targetPort: 8001

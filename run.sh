@@ -23,7 +23,15 @@ cd "$ROOT"
 NS=cardio-agent-ops
 K8S_PORT_OFFSET=10000
 PF_PIDS="$ROOT/.k8s-port-forward.pids"
-PYTHON="${PYTHON:-$(command -v python3 || command -v python || true)}"
+find_python() {  # first interpreter that actually runs (skips the Windows Store "python3" stub)
+  local c
+  for c in python python3 py; do
+    if command -v "$c" >/dev/null 2>&1 && "$c" -c "import sys; assert sys.version_info >= (3, 10)" >/dev/null 2>&1; then
+      command -v "$c"; return
+    fi
+  done
+}
+PYTHON="${PYTHON:-$(find_python)}"
 
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!! \033[0m %s\n' "$*" >&2; }
@@ -127,7 +135,9 @@ cmd_train() {
   has_py_module xgboost || die "training needs: pip install -r services/audio-engine/requirements-train.txt"
   [ -f data/dset/folds.csv ] || die "dataset missing: python tools/fetch_dataset.py"
   say "classical benchmark: Decision Tree, SVM, Random Forest, XGBoost (3 official folds + export)"
-  (cd services/audio-engine && MLFLOW_TRACKING_URI="file://$ROOT/mlruns" "$PYTHON" -m src.train_benchmark \
+  local uri
+  uri=$("$PYTHON" -c "import pathlib; print(pathlib.Path('mlruns').resolve().as_uri())")
+  (cd services/audio-engine && MLFLOW_TRACKING_URI="$uri" "$PYTHON" -m src.train_benchmark \
       --dataset ../../data/dset --models random_forest,xgboost --export-dir ../../models \
       --runs-dir ../../models/classical_runs)
   say "merging with the deep-model runs and applying the selection rule"

@@ -4,6 +4,7 @@ Standard library only, so it runs from any Python:
 
     python tools/demo_check.py                 # health + 3 demo recordings
     python tools/demo_check.py --wav my.wav    # health + your own file
+    python tools/demo_check.py --port-offset 10000   # Kubernetes (run.sh k8s forwards port+10000)
 
 Exit code 0 means the stack is ready to present.
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 import uuid
@@ -42,7 +44,16 @@ CHECKS = [
 ]
 
 
+PORT_OFFSET = 0
+
+
+def _url(url: str) -> str:
+    """Shift a localhost port by PORT_OFFSET (Kubernetes port-forwards)."""
+    return re.sub(r"localhost:(\d+)", lambda m: f"localhost:{int(m.group(1)) + PORT_OFFSET}", url)
+
+
 def _get(url: str, timeout: float = 5.0) -> tuple[int, str]:
+    url = _url(url)
     try:
         with urllib.request.urlopen(url, timeout=timeout) as response:
             return response.status, response.read().decode("utf-8", "replace")
@@ -78,7 +89,7 @@ def _analyze(path: Path, variant: str | None) -> dict:
         )
     body = b"".join(parts) + f"--{boundary}--\r\n".encode()
     request = urllib.request.Request(
-        "http://localhost:8005/analyze_pcg", data=body, method="POST",
+        _url("http://localhost:8005/analyze_pcg"), data=body, method="POST",
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
     )
     with urllib.request.urlopen(request, timeout=600) as response:
@@ -89,7 +100,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--wav", type=Path, action="append", help="analyse this file instead of the demo set")
     parser.add_argument("--variant", default=None, help="model variant (default: the engine's default)")
+    parser.add_argument("--port-offset", type=int, default=0, help="add to every localhost port")
     args = parser.parse_args(argv)
+    global PORT_OFFSET
+    PORT_OFFSET = args.port_offset
 
     ok = True
     print("Services")
