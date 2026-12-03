@@ -192,7 +192,7 @@ test fold scored once):
 | Decision Tree | 0.772 ± 0.039 | 0.746 ± 0.045 | 0.838 |
 | ResNet18 transfer | 0.766 ± 0.065 | 0.902 ± 0.026 | 0.929 |
 
-All six finished models are served as variants (`GET /api/models`, the UI's model menu). The executed notebooks
+All finished models are served as variants (`GET /api/models`, the UI's model menu). The executed notebooks
 [`20_train_classical_models`](notebooks/20_train_classical_models.ipynb), [`21_train_deep_models`](notebooks/21_train_deep_models.ipynb)
 and [`22_benchmark_selection_serving`](notebooks/22_benchmark_selection_serving.ipynb) walk through training,
 selection, MLflow and serving with the real code. The full write-up is [`docs/REPORT.md`](docs/REPORT.md) §3.

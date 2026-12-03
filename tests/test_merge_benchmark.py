@@ -52,6 +52,8 @@ def test_merge_keeps_controls_and_applies_the_selection_rule(tmp_path):
 
 def test_model_still_training_is_pending_not_merged(tmp_path):
     report = json.loads((ROOT / "models" / "benchmark_report.json").read_text(encoding="utf-8"))
+    # Start from a report where the model has not been merged yet (the committed one may already have it).
+    report = {**report, "results": [r for r in report["results"] if r["name"] != "transformer_cnn"]}
     runs = tmp_path / "runs"
     _write(runs, "transformer_cnn", [0.7, 0.7], 0.8)
     merged = merge_benchmark.merge(report, runs)
